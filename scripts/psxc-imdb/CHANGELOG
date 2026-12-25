@@ -1,6 +1,6 @@
 PSXC-IMDB CHANGELOG:
 --------------------
-- v3.2.3 - Dec. 16th, 2026 - Harden locking/queue handling and IMDb GraphQL
+- v3.3.0 - Dec. 16th, 2026 - Harden locking/queue handling and IMDb GraphQL
                              requests:
                              - Portable atomic locks for queue/main runs and
                                rescan flags per queue entry; per-run temp files
@@ -9,9 +9,18 @@ PSXC-IMDB CHANGELOG:
                                country and locale-aware language headers,
                                HTTP/data/retry/timeout checks, clear jq failure,
                                and CURLFLAGS in all requests
-                             - GraphQL certificates: CERTIFICATIONNUM="ALL"
-                               (legacy AUTO/99); CERTCOUNTRY and PREMIERECOUNTRY
-                               default to AUTO (release language with US fallback)
+                             - GraphQL certificates: CERTIFICATIONNUM default
+                               is now 1 (old config 99 -> ALL; legacy AUTO
+                               alias); CERTCOUNTRY/PREMIERECOUNTRY now default
+                               to AUTO instead of US (release-language country
+                               with US fallback, matching titles/plots)
+                             - Default behavior fixes: SHOWMETACRITIC="" now
+                               disables it (old code displayed it); empty/NO/
+                               OFF/0 disable show/USE*/FIXDIRTIME/GLFIX/
+                               RUNCONTINOUS/DOWNLOADTHUMB/USEWGET/
+                               IMDBSPLITLINES and nuker CHECK_SUB; API retry
+                               delay is 1s and IMDB_GRAPHQL_URL has three
+                               fallback endpoints by default
                              - SHOWCOMMENTSHORT/SHOWCOMMENT use GraphQL
                                featuredReviews
                              - Localize plot text from the release-language
@@ -35,12 +44,9 @@ PSXC-IMDB CHANGELOG:
                              - symlink-maker: scope UTF-8 locale (portable
                                C.UTF-8) to special-character transliteration
                                and skip it safely when no UTF-8 locale exists
-                             - Honor empty/NO/OFF/0 values for show, USE*,
-                               FIXDIRTIME, GLFIX, RUNCONTINOUS, DOWNLOADTHUMB,
-                               USEWGET, IMDBSPLITLINES and nuker CHECK_SUB
-                               options; reset per-entry state between queue
-                               items, clear inherited LC_* locale settings and
-                               format numbers deterministically
+                             - Reset per-entry state between queue items, clear
+                               inherited LC_* locale settings and format numbers
+                               deterministically
                              - Move symlink-maker helpers and imdb_fmtnum into
                                psxc-imdb-lib.sh; serialize symlink-maker runs
                                with a shared lock; clean stale Top250/date

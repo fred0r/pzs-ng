@@ -17,7 +17,7 @@
 ############################################################################
 
 # version number. no need to change
-VERSION=3.2.3
+VERSION=3.3.0
 
 # Where should symlinks be put? This is relative to $GLROOT.
 SYMLINK_PATH=/site/MOVIES_SORTED

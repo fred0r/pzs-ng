@@ -16,7 +16,7 @@
 #############################################################################
 
 # Version number. No need to change
-VERSION=3.2.3
+VERSION=3.3.0
 
 # What imdb score should be the minimum *allowed* on site? For now no decimals
 # is allowed.

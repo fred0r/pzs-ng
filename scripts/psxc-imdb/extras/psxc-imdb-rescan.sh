@@ -17,7 +17,7 @@
 ########
 
 # Version. No need to change
-VERSION=3.2.3
+VERSION=3.3.0
 
 # Path to psxc-imdb.sh. Auto-detected from this script's location
 # (both are deployed to the same dir, e.g. /bin inside the chroot).

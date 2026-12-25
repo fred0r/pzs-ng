@@ -9,7 +9,7 @@
 # and chmod'ed world read-writable.
 
 # version number. do not change.
-VERSION=3.2.3
+VERSION=3.3.0
 
 # needed binaries. do not change.
 BINARIES="date cat echo cut curl jq grep head sed awk fold rm bash ls basename dirname chmod ps wc tr tail mkdir mv cp mktemp stat find touch sleep ln readlink rmdir"

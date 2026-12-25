@@ -19,7 +19,7 @@
 #   - NFO URL extraction and date helpers
 
 # Library version (kept in sync with psxc-imdb.sh).
-PSXC_IMDB_LIB_VERSION="v3.2.3"
+PSXC_IMDB_LIB_VERSION="v3.3.0"
 
 # Set default config values.
 # COUNTRY_MAP and LANGUAGE_MAP are only set if unset, so callers can

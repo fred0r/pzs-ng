@@ -5,7 +5,7 @@ NOTE: If you use a different GLROOT than /glftpd, set GLROOT in
       psxc-imdb.conf and the paths in psxc-imdb.tcl accordingly.
       psxc-imdb-find.sh and the addons auto-detect their config.
 
-3.2.2 -> 3.2.3 - replace psxc-imdb.sh, psxc-imdb-lib.sh, psxc-imdb-rescan.sh,
+3.2.2 -> 3.3.0 - replace psxc-imdb.sh, psxc-imdb-lib.sh, psxc-imdb-rescan.sh,
                  installer.sh
                  - if you use it, also replace psxc-imdb-sanity.sh
                  - if you use them, also replace psxc-symlink-maker.sh and
@@ -22,17 +22,31 @@ NOTE: If you use a different GLROOT than /glftpd, set GLROOT in
                    work (per-run temp files are used instead); stale locks
                    self-recover and per-run temp files are cleaned on exit
                  - GNU/Linux and FreeBSD compatible (no flock/GNU-only tools)
-                 - CERTCOUNTRY default changed to AUTO (release-language
-                   country per AKA mapping; missing/English token means US;
-                   non-English falls back to US if mapped cert missing). Set
-                   CERTCOUNTRY="US" to keep the old always-US behavior.
-                 - PREMIERECOUNTRY default changed to AUTO (release-language
-                   country like CERTCOUNTRY with US fallback). Set
+                 - Default behavior change: CERTCOUNTRY was US and is now AUTO
+                   (release-language country per AKA mapping; missing/English
+                   token means US; non-English falls back to US if mapped cert
+                   missing). Certificates now follow the release language like
+                   localized titles/plots. Set CERTCOUNTRY="US" to keep the
+                   old always-US behavior.
+                 - Default behavior change: PREMIERECOUNTRY was US and is now
+                   AUTO (same release-language mapping with US fallback) so
+                   premiere/limited dates follow the release language. Set
                    PREMIERECOUNTRY="US" to keep the old always-US behavior.
-                 - CERTIFICATIONNUM (default 1) limits displayed certificates;
-                   >1 lists them as "CC:rating / CC:rating" with preferred
-                   country first; "ALL" lists all certificates (legacy "AUTO"
-                   and 99 are accepted as aliases)
+                 - Default behavior change: CERTIFICATIONNUM is now 1 in the
+                   new config (old configs shipped 99, which is now treated as
+                   "ALL"); previously one certificate for CERTCOUNTRY was shown.
+                   Set CERTIFICATIONNUM=1 to keep single-certificate output, or
+                   >1/"ALL" for the new multi-certificate list ("CC:rating").
+                 - SHOWMETACRITIC="" now disables Metacritic as documented;
+                   old code displayed it despite the empty default. Set
+                   SHOWMETACRITIC="YES" to show it again.
+                 - Explicit NO/OFF/0 now disable USE*/SHOW*/FIXDIRTIME/GLFIX/
+                   RUNCONTINOUS/DOWNLOADTHUMB/USEWGET/IMDBSPLITLINES and nuker
+                   CHECK_SUB (previously any non-empty value enabled them).
+                 - API defaults changed for resilience: API_RETRY_DELAY is now
+                   1s instead of 0 (pause between retry rounds) and
+                   IMDB_GRAPHQL_URL now lists three IMDb endpoints instead of
+                   only https://graphql.imdb.com/ (endpoint fallback).
                  - SHOWCOMMENTSHORT/SHOWCOMMENT now use IMDb's featured review
                    via GraphQL (short = review headline in channel, full =
                    review body in DOTIMDB); default settings unchanged
