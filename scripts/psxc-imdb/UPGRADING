@@ -5,6 +5,41 @@ NOTE: If you use a different GLROOT than /glftpd, set GLROOT in
       psxc-imdb.conf and the paths in psxc-imdb.tcl accordingly.
       psxc-imdb-find.sh and the addons auto-detect their config.
 
+3.2.2 -> 3.2.3 - replace psxc-imdb.sh, psxc-imdb-lib.sh, psxc-imdb-rescan.sh,
+                 installer.sh
+                 - if you use it, also replace psxc-imdb-sanity.sh
+                 - if you use them, also replace psxc-symlink-maker.sh and
+                   psxc-imdb-nuker.sh
+                 - merge or replace psxc-imdb.conf for updated option comments
+                   (CERTCOUNTRY/PREMIERECOUNTRY/CERTIFICATIONNUM,
+                   SHOWCOMMENTSHORT/SHOWCOMMENT, USEBOM/USEWIDEST/USEBUSINESS,
+                   DOWNLOADTHUMB, CURLFLAGS); old CERTIFICATIONNUM=99 values are
+                   treated as CERTIFICATIONNUM="ALL" (all available certificates)
+                 - queue line format is backward-compatible: rescan entries
+                   may carry an optional 5th field with per-entry flags, and
+                   legacy TMPRESCANFILE flags are still read
+                 - shared TMPFILE is no longer used for queue/URL-log/thumbnail
+                   work (per-run temp files are used instead); stale locks
+                   self-recover and per-run temp files are cleaned on exit
+                 - GNU/Linux and FreeBSD compatible (no flock/GNU-only tools)
+                 - CERTCOUNTRY default changed to AUTO (release-language
+                   country per AKA mapping; missing/English token means US;
+                   non-English falls back to US if mapped cert missing). Set
+                   CERTCOUNTRY="US" to keep the old always-US behavior.
+                 - PREMIERECOUNTRY default changed to AUTO (release-language
+                   country like CERTCOUNTRY with US fallback). Set
+                   PREMIERECOUNTRY="US" to keep the old always-US behavior.
+                 - CERTIFICATIONNUM (default 1) limits displayed certificates;
+                   >1 lists them as "CC:rating / CC:rating" with preferred
+                   country first; "ALL" lists all certificates (legacy "AUTO"
+                   and 99 are accepted as aliases)
+                 - SHOWCOMMENTSHORT/SHOWCOMMENT now use IMDb's featured review
+                   via GraphQL (short = review headline in channel, full =
+                   review body in DOTIMDB); default settings unchanged
+                 - Plot text now follows the release-directory language token
+                   via IMDb locale text (de-DE, fr-FR, es-ES, it-IT, pt-BR,
+                   hi-IN, ja-JP); missing/unsupported falls back to English
+
 3.2.1 -> 3.2.2 - replace psxc-imdb.sh, psxc-imdb-lib.sh
                  - no new config variables; IMDB_CLIENT_NAME can be overridden
                    in psxc-imdb.conf (default: imdb-web-next-localized)

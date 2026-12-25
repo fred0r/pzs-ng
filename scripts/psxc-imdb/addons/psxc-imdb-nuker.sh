@@ -16,7 +16,7 @@
 #############################################################################
 
 # Version number. No need to change
-VERSION=3.2
+VERSION=3.2.3
 
 # What imdb score should be the minimum *allowed* on site? For now no decimals
 # is allowed.
@@ -129,7 +129,7 @@ done
 # Also check NUKE_WARN below.
 # The syntax of the logfile is as follows:
 # <date> <dir relative to $GLROOT> <multiplier> <message>
-NUKE_LOGFILE="$GLROOT/ftp-data/logs/imdb-nukes.log"
+NUKE_LOGFILE="${NUKE_LOGFILE-$GLROOT/ftp-data/logs/imdb-nukes.log}"
 #NUKE_LOGFILE=""
 
 # Putting the following variables non-empty will stop nuke on the fly - instead, a
@@ -141,34 +141,34 @@ NUKE_LOGFILE="$GLROOT/ftp-data/logs/imdb-nukes.log"
 # REASON    - the reason why the release will be nuked. See nuke msg's above.
 # MOVIENAME - Name of the movie.
 # BOLD      - Bold characters on/off.
-NUKE_WARN_FILE=$GLROOT/ftp-data/logs/glftpd.log
+NUKE_WARN_FILE="${NUKE_WARN_FILE-$GLROOT/ftp-data/logs/glftpd.log}"
 #NUKE_WARN_FILE=""
 
-NUKE_WARN_MSG="[ BOLDIMDB NUKEWARNINGBOLD ] : [ BOLDRELNAMEBOLD ] is a nukee - REASON"
+NUKE_WARN_MSG="${NUKE_WARN_MSG-[ BOLDIMDB NUKEWARNINGBOLD ] : [ BOLDRELNAMEBOLD ] is a nukee - REASON}"
 #NUKE_WARN_MSG=""
 
-NUKE_WARN_TRIGGER="UPDATE:"
+NUKE_WARN_TRIGGER="${NUKE_WARN_TRIGGER-UPDATE:}"
 #NUKE_WARN_TRIGGER="RAW:"
 
 # There are some accept scripts out there, who add a file/dir in the release-dir.
 # If you have one of these, put here a word which the dir/file created by the
 # accept script uses.
-REL_ACCEPT_WORD="approved"
+REL_ACCEPT_WORD="${REL_ACCEPT_WORD-approved}"
 #REL_ACCEPT_WORD=""
 
 # Should subdirs in the releasedir be checked? Will test for cd, dvd, disk and
 # disc directories. If the .nfo is in one of these, no nuke will occur.
-CHECK_SUB="NO"
+CHECK_SUB="${CHECK_SUB-NO}"
 #CHECK_SUB=""
 
 # In case you do nuking on the fly, what user should be the one doing the nuking?
 # This has got to be a valid user in glftpd's password list.
-NUKER_PERSON="sitebot"
+NUKER_PERSON="${NUKER_PERSON-sitebot}"
 
 # Sometimes an imdb lookup fails. For some moderate protection against this (you
 # do not wish to autonuke a release if the imdb script haven't found the data)
 # To safeguard from this you should keep the following variable set to 1
-NUKE_SAFEGUARD=1
+NUKE_SAFEGUARD="${NUKE_SAFEGUARD-1}"
 #NUKE_SAFEGUARD=0
 
 # Sometimes you wish to nuke a movie if it's in more than one nuke-cathegory, but
@@ -176,7 +176,7 @@ NUKE_SAFEGUARD=1
 # the score is below 6, but not if it's just one. I call this a nuke combo of two
 # (2). You can set here how many combinations is needed for the release to be set
 # as a nuke. Default is one (1).
-NUKE_COMBO=1
+NUKE_COMBO="${NUKE_COMBO-1}"
 
 # You can add this script to crontab, to allow for a nukewarning in channel
 # and an auto-nuke later.
@@ -185,7 +185,7 @@ NUKE_COMBO=1
 # Default is 10 minutes (600 seconds).
 # Note that if the release is accepted in the meantime, the release will *not* be
 # nuked.
-CRON_GRACE=600
+CRON_GRACE="${CRON_GRACE-600}"
 
 # End of config
 ####################################################################################
@@ -249,7 +249,7 @@ if [ -z "$IMDBRELPATH" ]; then
  echo "Looks like you've run this as a standalone script."
  echo "Please look at the docs to see how to implement it."
  echo "FYI, the script's setup looks okay."
- echo "To use a delayed nuke, see NUKE_GRACE and add the"
+ echo "To use a delayed nuke, see CRON_GRACE and add the"
  echo "following to crontab:"
  echo "* * * * * $GLROOT/bin/psxc-imdb-nuker.sh >/dev/null 2>&1"
  let COMBO=NUKE_COMBO+1
@@ -328,12 +328,15 @@ else
    done
   fi
   if [ ! -z "$NUKE_SINGLE_GENRE" ]; then
-   MYGENRESINGLE="`echo "$MYGENRES" | tr -cd 'a-z\-'`"
-   for NUKE_GENRE in $NUKE_SINGLE_GENRE; do
-    if [ ! -z "`echo "$MYGENRESINGLE" | grep -e "$NUKE_GENRE"`" ]; then
-     GEN_NUKE_REASON="`echo "$NUKE_GENRES_MSG" | sed "s|NUKEGENRE|$NUKE_GENRE|g"`"
-    fi
-   done
+   GENRECOUNT="$(echo "$IMDBGENRE" | tr '/' '\n' | sed '/^$/d' | wc -l | tr -d ' ')"
+   if [ "$GENRECOUNT" -eq 1 ]; then
+    MYGENRESINGLE="$(echo "$IMDBGENRE" | tr 'A-Z' 'a-z')"
+    for NUKE_GENRE in $NUKE_SINGLE_GENRE; do
+     if [ "$MYGENRESINGLE" = "$NUKE_GENRE" ]; then
+      GEN_NUKE_REASON="`echo "$NUKE_GENRES_MSG" | sed "s|NUKEGENRE|$NUKE_GENRE|g"`"
+     fi
+    done
+   fi
   fi
   if [ ! -z "$NO_NUKE_GENRES" ]; then
    for NUKE_GENRE in $NO_NUKE_GENRES; do
@@ -418,7 +421,7 @@ else
  fi
 
 # Are we in a sub directory?
- if [ ! -z "$CHECK_SUB" ]; then
+ if imdb_flag_enabled "$CHECK_SUB"; then
   MYPATH=`echo "$IMDBRELPATH" | tr 'A-Z' 'a-z' | tr -s '0-9 ' '0'`
   MYPATH=`basename "$MYPATH"`
   if [ ! -z "`echo "$MYPATH" | grep -e "^cd[0a-z]$"`" ] || [ ! -z "`echo "$MYPATH" | grep -e "^dvd[0a-z]$"`" ] || [ ! -z "`echo "$MYPATH" | grep -e "^dis[ck][0a-z]$"`" ]; then

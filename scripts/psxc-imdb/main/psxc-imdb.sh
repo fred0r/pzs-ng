@@ -4,36 +4,33 @@
 ##################
 
 # version number. do not change.
-VERSION="v3.2.2"
+VERSION="v3.2.3"
 
 ######################################################################################################
 
 RECVDARGS="$1"
 
-# Remove locale settings which might cause problems
-export LC_ALL=""
-export LANG=""
+# Use the portable C locale so inherited LC_* settings cannot alter
+# parsing or number formatting.
+export LC_ALL="C"
+export LANG="C"
+unset LANGUAGE
 
 # Source shared library for API functions
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/psxc-imdb-lib.sh"
+if [ "$VERSION" != "$PSXC_IMDB_LIB_VERSION" ]; then
+ echo "psxc-imdb: warning: psxc-imdb.sh ($VERSION) does not match psxc-imdb-lib.sh (${PSXC_IMDB_LIB_VERSION:-unknown}); replace both files together" >&2
+fi
 imdb_set_defaults
 imdb_load_config || exit 0
-
-# GNU printf supports the ' grouping flag; BSD printf(1) does not. Define a
-# formatter once so amounts are grouped where supported, plain otherwise.
-if printf "%'d" 1000 >/dev/null 2>&1; then
- fmtnum() { printf "%'d" "$1"; }
-else
- fmtnum() { printf "%d" "$1"; }
-fi
 
 # FIXDIRTIME carrier files live in a private per-run temp dir (mode 0700)
 # under a per-user base. The base is only used when it is a real directory
 # owned by the current user; otherwise the carrier helpers fall back to the
 # writable log dir or return an empty path (the .nfo alignment needs no carrier).
 IMDBMTIME_TMPDIR=""
-if [ ! -z "$FIXDIRTIME" ]; then
+if imdb_flag_enabled "$FIXDIRTIME"; then
  IMDBMTIME_BASE="${TMPDIR:-/tmp}/psxc-imdb-${UID:-$(id -u)}"
  mkdir -m 700 "$IMDBMTIME_BASE" 2>/dev/null
  if [ -d "$IMDBMTIME_BASE" ] && [ ! -L "$IMDBMTIME_BASE" ] && [ -O "$IMDBMTIME_BASE" ]; then
@@ -61,7 +58,7 @@ elif [ "$DEBUG" = "3" ] || [ "$DEBUG" = "4" ]; then
 fi
 
 # Let's hack glftpd
-if [ -z "$RECVDARGS" ] && [ ! -z "$GLFIX" ]; then
+if [ -z "$RECVDARGS" ] && imdb_flag_enabled "$GLFIX"; then
  RECVDARGS=$(ls -1Ft | grep -v "/" | grep -v "@" | head -n 1 | grep -e "[.][nN][fF][oO]$")
 fi
 
@@ -74,8 +71,14 @@ if [ ! -z "$RECVDARGS" ]; then
 # IMDBLOG=$IMDBLOGCHROOTED
  FILENAME="$RECVDARGS"
    RESCAN="${PSXC_IMDB_RESCAN:-}"
-   MYTMPFILE=$(strip_glroot "$TMPRESCANFILE")
-   PSXCFLAG=$(head -n 1 "$MYTMPFILE" 2>/dev/null | tr -cd '0-9')
+   PSXCFLAG="${PSXC_IMDB_RESCAN_FLAGS:-}"
+   if [ -n "$PSXCFLAG" ]; then
+    PSXCFLAG="$(printf '%s' "$PSXCFLAG" | tr -cd '0-9')"
+   else
+    MYTMPFILE=$(strip_glroot "$TMPRESCANFILE")
+    PSXCFLAG=$(head -n 1 "$MYTMPFILE" 2>/dev/null | tr -cd '0-9')
+   fi
+   QUEUEFLAGS="$PSXCFLAG"
     if [ ! -z "$PSXCFLAG" ]; then
      if [ "$PSXCFLAG" -ge 4 ]; then
       let PSXCFLAG=PSXCFLAG-4
@@ -90,7 +93,7 @@ if [ ! -z "$RECVDARGS" ]; then
     # Snapshot the release dir's original date before creating any files in it
     # (rescan only); restored at the end of this block and again by the queue
     # path so upload-order dirlists stay intact.
-    if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ]; then
+    if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ]; then
      rm -f "$DIRDATE_CARRIER" >/dev/null 2>&1
      touch -r "$(pwd)" "$DIRDATE_CARRIER" >/dev/null 2>&1
     fi
@@ -127,11 +130,10 @@ if [ ! -z "$RECVDARGS" ]; then
 
 # export what we've found
    if [ ! -z "$IMDBURL" ]; then
-     imdb_queue_lookup "$IMDBURL" "$PWD" "$IMDBLOGCHROOTED" "${RESCAN:+R}"
     if [ ! -z "$DOTIMDB" ]; then
      if [ ! -e "$DOTIMDB" ] || [ -w "$DOTIMDB" ]; then
       # Preserve the .imdb file's mtime across the truncation (rescan only).
-      if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ]; then
+      if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ]; then
        rm -f "$IMDTIME_CARRIER" >/dev/null 2>&1
        if [ -f "$DOTIMDB" ]; then
         touch -r "$DOTIMDB" "$IMDTIME_CARRIER" >/dev/null 2>&1
@@ -174,12 +176,15 @@ if [ ! -z "$RECVDARGS" ]; then
       fi
      fi
     fi
+# Queue only after placeholders exist so a concurrently started main run
+# cannot have its final .imdb overwritten by the placeholder setup.
+    imdb_queue_lookup "$IMDBURL" "$PWD" "$IMDBLOGCHROOTED" "${RESCAN:+R}" "$QUEUEFLAGS"
    fi
    # Set the release dir's date to the release .nfo's date, undoing the bump
    # caused by the files created above (fall back to the pre-run date when no
    # .nfo is present). Only for rescan runs with FIXDIRTIME enabled; default is
    # "" - the script does not actively touch directory timestamps.
-   if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ]; then
+   if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ]; then
     NFO="$(ls -1 *.[Nn][Ff][Oo] 2>/dev/null | head -n 1)"
     if [ ! -z "$NFO" ]; then
      touch -r "$NFO" "$(pwd)" >/dev/null 2>&1
@@ -191,7 +196,7 @@ if [ ! -z "$RECVDARGS" ]; then
 
 #else
 fi
-if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
+if imdb_flag_enabled "$RUNCONTINOUS" || [ -z "$RECVDARGS" ]; then
 # run major part.
 
  if [ "$(basename "$0")" = "$PRENAME" ]; then
@@ -257,20 +262,11 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 # Make sure this script isn't already running.
 ##############################################
  LOCKDIR="${IMDBPID}.lock"
- if mkdir "$LOCKDIR" 2>/dev/null; then
-   trap imdb_run_cleanup EXIT
- else
-   IMDBPIDCONTENT="$(head -n2 "$IMDBPID" 2>/dev/null | tail -n1)"
-   if [[ -n "$IMDBPIDCONTENT" ]]; then
-     if [[ "$IMDBPIDCONTENT" -ne -1 ]] && [[ -z "$(ps ax | awk '{print $1}' | grep -e "^$IMDBPIDCONTENT$")" ]]; then
-       rmdir "$LOCKDIR" 2>/dev/null
-       mkdir "$LOCKDIR" 2>/dev/null && trap imdb_run_cleanup EXIT
-     else
-       exit 0
-     fi
-   fi
+ trap imdb_run_cleanup EXIT
+ if ! imdb_run_lock_acquire "$LOCKDIR"; then
+   exit 0
  fi
- echo $$ > "$IMDBPID"
+ echo $$ > "$IMDBPID" 2>/dev/null
 
 # Seems like something was put into the log. Let's check it.
 ############################################################
@@ -296,25 +292,19 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
  if [ -z "$COUNTRYNUM" ] || [ "$COUNTRYNUM" -eq 0 ]; then
   COUNTRYNUM=99
  fi
- if [ -z "$CERTIFICATIONNUM" ] || [ "$CERTIFICATIONNUM" -eq 0 ]; then
-  CERTIFICATIONNUM=99
- fi
+ case "$CERTIFICATIONNUM" in
+  [Aa][Ll][Ll]|[Aa][Uu][Tt][Oo]|99) CERTIFICATIONNUM="ALL" ;;
+  ''|*[!0-9]*|0) CERTIFICATIONNUM=1 ;;
+  *) if [ "$CERTIFICATIONNUM" -gt 50 ]; then CERTIFICATIONNUM=50; fi ;;
+ esac
  if [ -z "$CASTNUM" ] || [ "$CASTNUM" -eq 0 ]; then
   CASTNUM=99
  fi
  if [ -z "$GENRENUM" ] || [ "$GENRENUM" -eq 0 ]; then
   GENRENUM=99
  fi
- if [ -z "$RUNTIMENUM" ] || [ "$RUNTIMENUM" -eq 0 ]; then
-  RUNTIMENUM=99
- fi
  if [ -z "$DIRECTORNUM" ] || [ "$DIRECTORNUM" -eq 0 ]; then
   DIRECTORNUM=99
- fi
-
- # Defaults for new config options (not present in older conf files)
- if [ -z "$SHOWMETACRITIC" ]; then
-  SHOWMETACRITIC="NO"
  fi
 
 # Save the effective per-release defaults (after run-level IMDBFLAGS
@@ -334,10 +324,9 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
   TAGPLOT_DEFAULT="$TAGPLOT"
   BOTHEAD_DEFAULT="$BOTHEAD"
 
- while [ ! -z "$(cat "$IMDBLOG")" ]; do
-  IMDBLINE="$(grep -e "/" "$IMDBLOG" | head -n 1)"
-  grep -F -v "$IMDBLINE" "$IMDBLOG" > "$TMPFILE"
-  cat "$TMPFILE" > "$IMDBLOG"
+ while :; do
+  IMDBLINE="$(imdb_queue_peek "$IMDBLOG")" || break
+  [ -n "$IMDBLINE" ] || break
   DOTIMDB="$DOTIMDB_DEFAULT"
   USEBOT="$USEBOT_DEFAULT"
   EXTERNALSCRIPTNAME="$EXTERNALSCRIPTNAME_DEFAULT"
@@ -353,9 +342,16 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
   ISLIMITED=""
   BUSINESS=""
   BUSINESSSHORT=""
+  BUSINESSSCREENS=""
+  TMBURL=""
   PREMIERE=""
   LIMITED=""
+  TOPRANK=""
   EXEMPTED=""
+  IMDBDIR=""
+  IMDBLKL=""
+  TITLETYPE=""
+  UNSUPPORTED_TYPE=""
   IMDBURL="$(echo "$IMDBLINE" | cut -d "|" -f 1)"
   if [ ! -z "$IMDBURL" ] && [ ! -z "$LOCALURL" ]; then
    IMDBURL="$(imdb_localize_url "$IMDBURL" "$LOCALURL")"
@@ -363,6 +359,21 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
   IMDBLNK="$(echo "$IMDBLINE" | cut -d "|" -f 2)"
   IMDBDST="$(echo "$IMDBLINE" | cut -d "|" -f 3)"
   RESCAN="$(echo "$IMDBLINE" | cut -d "|" -f 4)"
+  ENTRYFLAGS="$(echo "$IMDBLINE" | cut -d "|" -f 5 | tr -cd '0-9')"
+  if [ ! -z "$ENTRYFLAGS" ]; then
+   if [ "$ENTRYFLAGS" -ge 4 ]; then
+    EXTERNALSCRIPTNAME=""
+    ENTRYFLAGS=$((ENTRYFLAGS - 4))
+   fi
+   if [ "$ENTRYFLAGS" -ge 2 ]; then
+    DOTIMDB=""
+    INFOTEMPNAME=""
+    ENTRYFLAGS=$((ENTRYFLAGS - 2))
+   fi
+   if [ "$ENTRYFLAGS" -ge 1 ]; then
+    USEBOT=""
+   fi
+  fi
   DEBUGCOUNT=1
   if [ ! -z "$DEBUG" ]; then
    echo "$DEBUGCOUNT : DOTIMDB = '$DOTIMDB'"
@@ -419,9 +430,12 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
   else
    if [ ! "$IMDBLKL" = "/dev/null" ]; then
     echo "$IMDBURL" >> "$IMDBURLLOG"
-    tail -n "$KEEPURLS" "$IMDBURLLOG" > "$TMPFILE"
-    cat "$TMPFILE" > "$IMDBURLLOG"
-    echo -n "" > "$TMPFILE"
+    if imdb_make_temp imdburls; then
+     URLTMP="$IMDB_TEMP_FILE"
+     tail -n "$KEEPURLS" "$IMDBURLLOG" > "$URLTMP"
+     cat "$URLTMP" > "$IMDBURLLOG"
+     rm -f "$URLTMP" 2>/dev/null
+    fi
    fi
   fi
   DEBUGCOUNT=4
@@ -432,9 +446,12 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 
 # Snapshot the release dir's original date so it can be restored after
 # writing the info files (rescan only). Works chrooted and on host.
-  RELDIR="$GLROOT$IMDBLKL"
-  [ -d "$RELDIR" ] || RELDIR="$IMDBLKL"
-  if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ] && [ -d "$RELDIR" ]; then
+  RELDIR=""
+  if [ -n "$IMDBLKL" ]; then
+   RELDIR="$GLROOT$IMDBLKL"
+   [ -d "$RELDIR" ] || RELDIR="$IMDBLKL"
+  fi
+  if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ] && [ -n "$RELDIR" ] && [ -d "$RELDIR" ]; then
    rm -f "$DIRDATE_CARRIER" >/dev/null 2>&1
    touch -r "$RELDIR" "$DIRDATE_CARRIER" >/dev/null 2>&1
   fi
@@ -449,18 +466,45 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
       echo "DEBUG: Could not extract IMDb ID from $IMDBURL"
     fi
   else
+    # Extract language from release name for AKA title lookup, AUTO country
+    # selection and localized plot text. Scene English releases carry no
+    # language tag, so missing or English tokens mean US.
+    LOCALETITLE=""
+    AKA_CC=""
+    RELCOUNTRY=""
+    PLOT_LOCALE="en-US"
+    RELLANG=$(imdb_release_lang_token "$IMDBDIR")
+    if [ -n "$RELLANG" ] && [ -n "${LANG_TO_COUNTRY[$RELLANG]:-}" ]; then
+      AKA_CC="${LANG_TO_COUNTRY[$RELLANG]}"
+    fi
+    RELCOUNTRY="$AKA_CC"
+    if [ -n "$RELLANG" ] && [ -n "${LANG_TO_PLOT_LOCALE[$RELLANG]:-}" ]; then
+      PLOT_LOCALE="${LANG_TO_PLOT_LOCALE[$RELLANG]}"
+    fi
+
     AKA_QUERY=""
     if [ -z "$USEORIGTITLE" ]; then
       AKA_QUERY="akas(first:${AKANUM}){edges{node{text country{id}}}}"
     fi
-    TITLE_QUERY="query{title(id:\"${IMDB_ID}\"){titleText{text}originalTitleText{text}releaseYear{year}titleType{text}genres{genres{text}}ratingsSummary{aggregateRating voteCount}plot{plotText{plainText}}runtime{seconds}directors:credits(first:${DIRECTORNUM},filter:{categories:[\"director\"]}){edges{node{name{nameText{text}}}}}stars:credits(first:${CASTNUM},filter:{categories:[\"actor\",\"actress\"]}){edges{node{name{nameText{text}}}}}countriesOfOrigin{countries{id}}spokenLanguages{spokenLanguages{id}}${AKA_QUERY}taglines(first:1){edges{node{text}}}certificates(first:50){edges{node{rating country{id}}}}releaseDates(first:100){edges{node{day month year country{id}attributes{text}}}}productionBudget{budget{amount currency}}worldwide:lifetimeGross(boxOfficeArea:WORLDWIDE){total{amount currency}}openingWeekendGross(boxOfficeArea:DOMESTIC){gross{total{amount currency}}}metacritic{metascore{score reviewCount}}}}"
-    API_RESPONSE=$(imdb_request "$TITLE_QUERY")
+    REVIEW_QUERY=""
+    if imdb_flag_enabled "$SHOWCOMMENTSHORT" || imdb_flag_enabled "$SHOWCOMMENT"; then
+      REVIEW_QUERY="featuredReviews(first:1){edges{node{summary{originalText} text{originalText{plainText}}}}}"
+    fi
+    THUMB_QUERY=""
+    if imdb_flag_enabled "$DOWNLOADTHUMB"; then
+      THUMB_QUERY="primaryImage{url}"
+    fi
+    TITLE_QUERY="query{title(id:\"${IMDB_ID}\"){titleText{text}originalTitleText{text}releaseYear{year}titleType{text}genres{genres{text}}ratingsSummary{aggregateRating voteCount topRanking{rank id}}plot{plotText{plainText}}runtime{seconds}directors:credits(first:${DIRECTORNUM},filter:{categories:[\"director\"]}){edges{node{name{nameText{text}}}}}stars:credits(first:${CASTNUM},filter:{categories:[\"actor\",\"actress\"]}){edges{node{name{nameText{text}}}}}countriesOfOrigin{countries{id}}spokenLanguages{spokenLanguages{id}}${AKA_QUERY}taglines(first:1){edges{node{text}}}certificates(first:50){edges{node{rating country{id}}}}releaseDates(first:100){edges{node{day month year country{id}attributes{text}}}}productionBudget{budget{amount currency}}worldwide:lifetimeGross(boxOfficeArea:WORLDWIDE){total{amount currency}}openingWeekendGross(boxOfficeArea:DOMESTIC){gross{total{amount currency}}}${THUMB_QUERY}${REVIEW_QUERY}metacritic{metascore{score reviewCount}}}}"
+    API_RESPONSE=$(imdb_request "$TITLE_QUERY" "$PLOT_LOCALE" "US")
 
     if [ $? -eq 0 ] && [ -n "$API_RESPONSE" ]; then
       TITLE=$($JQ_BIN -r '.data.title.titleText.text // empty' <<< "$API_RESPONSE")
       ORIGTITLE=$($JQ_BIN -r '.data.title.originalTitleText.text // empty' <<< "$API_RESPONSE")
       TITLEYEAR=$($JQ_BIN -r '.data.title.releaseYear.year // empty' <<< "$API_RESPONSE")
       TITLETYPE=$($JQ_BIN -r '.data.title.titleType.text // empty' <<< "$API_RESPONSE")
+      if imdb_flag_enabled "$DOWNLOADTHUMB"; then
+        TMBURL=$($JQ_BIN -r '.data.title.primaryImage.url // empty' <<< "$API_RESPONSE" 2>/dev/null)
+      fi
 
       UNSUPPORTED_TYPE=""
       case "$TITLETYPE" in
@@ -476,15 +520,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
       elif [ -n "$TITLE" ] && [ -n "$TITLEYEAR" ]; then
         OUTPUTOK="OK"
 
-        # Extract language from release name and look up localized AKA title
-        LOCALETITLE=""
         if [ -z "$USEORIGTITLE" ]; then
-          RELLANG=$(echo "$IMDBDIR" | tr '.\-_' '\n' | tr 'A-Z' 'a-z' | grep -xF -e chinese -e dutch -e english -e finnish -e french -e german -e greek -e hebrew -e hungarian -e italian -e japanese -e korean -e norwegian -e polish -e portuguese -e romanian -e russian -e spanish -e swedish -e turkish -e nl -e fr -e de -e it -e es -e en -e danish -e icelandic -e czech | head -n 1)
-          if [ -n "$RELLANG" ] && [ -n "${LANG_TO_COUNTRY[$RELLANG]:-}" ]; then
-            AKA_CC="${LANG_TO_COUNTRY[$RELLANG]}"
-          else
-            AKA_CC=""
-          fi
           if [ ! -z "$AKA_CC" ]; then
             LOCALETITLE=$($JQ_BIN -r --arg cc "$AKA_CC" '(.data.title.akas.edges // []) | map(select(.node.country.id == $cc)) | .[0].node.text // empty' <<< "$API_RESPONSE")
             if [ -z "$LOCALETITLE" ] && [ ! -z $DEBUG ]; then
@@ -511,8 +547,14 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 
         RATINGSCORE=$($JQ_BIN -r '.data.title.ratingsSummary.aggregateRating // empty' <<< "$API_RESPONSE")
         VOTECOUNT=$($JQ_BIN -r '.data.title.ratingsSummary.voteCount // empty' <<< "$API_RESPONSE")
+        TOPRANK=$($JQ_BIN -r '
+          .data.title.ratingsSummary.topRanking // empty
+          | select((.id // "") | startswith("topRated:"))
+          | .rank // empty
+          | select(type == "number" and . >= 1 and . <= 250)
+        ' <<< "$API_RESPONSE" 2>/dev/null)
         if [ -n "$VOTECOUNT" ]; then
-          RATINGVOTES=$(fmtnum "$VOTECOUNT")
+          RATINGVOTES=$(imdb_fmtnum "$VOTECOUNT")
         else
           RATINGVOTES=""
         fi
@@ -547,7 +589,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
           '(.data.title.spokenLanguages.spokenLanguages // []) | .[0:($n|tonumber)] | map(.id) | map($lmap[.] // .) | join("/")' <<< "$API_RESPONSE")
         LANGUAGE="Language.....: $LANGUAGECLEAN"
 
-        PLOTCLEAN=$($JQ_BIN -r '.data.title.plot.plotText.plainText // empty' <<< "$API_RESPONSE" | sed "s/\"/$QUOTECHAR/g" | cut -c1-"$PLOTWIDTH")
+        PLOTCLEAN=$($JQ_BIN -r '.data.title.plot.plotText.plainText // empty' <<< "$API_RESPONSE" | tr '\r\n\t' '   ' | sed "s/\"/$QUOTECHAR/g" | sed 's/  */ /g; s/^ *//; s/ *$//' | imdb_utf8_truncate "$PLOTWIDTH")
         PLOT="Plot: $PLOTCLEAN"
 
         runtime_sec=$($JQ_BIN -r '.data.title.runtime.seconds // empty' <<< "$API_RESPONSE")
@@ -576,32 +618,128 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
         TAGLINE="$TAGLINECLEAN"
 
         CERTCLEAN=""
-        if [ ! -z "$USECERT" ]; then
-          CERTCLEAN=$($JQ_BIN -r '(.data.title.certificates.edges // []) | map(select(.node.country.id == "'"$CERTCOUNTRY"'")) | .[0].node.rating // empty' <<< "$API_RESPONSE")
+        if imdb_flag_enabled "$USECERT"; then
+          CERT_AUTO=0
+          CERT_TARGET="$CERTCOUNTRY"
+          case "$CERT_TARGET" in
+            [Aa][Uu][Tt][Oo])
+              CERT_AUTO=1
+              if [ -n "$RELCOUNTRY" ]; then
+                CERT_TARGET="$RELCOUNTRY"
+              else
+                CERT_TARGET="US"
+              fi
+              ;;
+          esac
+          CERT_LIMIT="$CERTIFICATIONNUM"
+          [ "$CERT_LIMIT" = "ALL" ] && CERT_LIMIT=50
+          CERTCLEAN=$($JQ_BIN -r --arg cc "$CERT_TARGET" --argjson n "$CERT_LIMIT" --argjson auto "$CERT_AUTO" '
+            (.data.title.certificates.edges // [])
+            | map(.node | select((.rating // "") != ""))
+            | if $n == 1 then
+                if $auto == 1 then
+                  ((map(select(.country.id == $cc)) | .[0]) //
+                   (map(select(.country.id == "US")) | .[0]))
+                  | if . == null then empty
+                    else ((.country.id // "?") + ":" + .rating) end
+                else
+                  (map(select(.country.id == $cc)) | .[0] |
+                    if . == null then empty else .rating end)
+                end
+              else
+                (if $auto == 1 then
+                   if $cc == "US" then
+                     (map(select(.country.id == "US")) +
+                      map(select(.country.id != "US")))
+                   else
+                     (map(select(.country.id == $cc)) +
+                      map(select(.country.id == "US")) +
+                      map(select(.country.id != $cc and .country.id != "US")))
+                   end
+                 else
+                   (map(select(.country.id == $cc)) +
+                    map(select(.country.id != $cc)))
+                 end)
+                | reduce .[] as $c ({seen: {}, out: []};
+                    (($c.country.id // "?") + ":" + $c.rating) as $k
+                    | if .seen[$k] then . else .seen[$k] = true | .out += [$c] end)
+                | .out[:$n]
+                | map((.country.id // "?") + ":" + .rating)
+                | join(" / ")
+                | if . == "" then empty else . end
+              end' <<< "$API_RESPONSE" 2>/dev/null)
         fi
         CERT="$CERTCLEAN"
 
         PREMIERE=""
         LIMITED=""
-        if [ ! -z "$USEPREMIERE" ]; then
-          PREMIERE=$($JQ_BIN -r 'def pad2: tostring | if length == 1 then "0" + . else . end; def fmtdate: (.year|tostring) + (if .month then "-" + (.month|pad2) else "" end) + (if .day then "-" + (.day|pad2) else "" end); (.data.title.releaseDates.edges // []) | map(select(.node.country.id == "'"$PREMIERECOUNTRY"'" and ((.node.attributes // []) | map(.text) | any(test("premiere"; "i"))))) | .[0]?.node | if . == null then empty else (fmtdate + (if (.attributes // []) | length > 0 then " (" + ([.attributes[].text] | join(", ")) + ")" else "" end)) end' <<< "$API_RESPONSE" 2>/dev/null | head -1)
+        PREMIERE_CC="$PREMIERECOUNTRY"
+        PREMIERE_AUTO=0
+        case "$PREMIERE_CC" in
+          [Aa][Uu][Tt][Oo])
+            PREMIERE_AUTO=1
+            PREMIERE_CC="${RELCOUNTRY:-US}"
+            ;;
+        esac
+        if imdb_flag_enabled "$USEPREMIERE"; then
+          PREMIERE=$($JQ_BIN -r --arg cc "$PREMIERE_CC" --argjson auto "$PREMIERE_AUTO" '
+            def pad2: tostring | if length == 1 then "0" + . else . end;
+            def fmtdate: (.year|tostring) + (if .month then "-" + (.month|pad2) else "" end) + (if .day then "-" + (.day|pad2) else "" end);
+            (.data.title.releaseDates.edges // [])
+            | map(select((.node.attributes // []) | map(.text) | any(test("premiere"; "i"))))
+            | (if $auto == 1 then
+                 ((map(select(.node.country.id == $cc)) | .[0]) //
+                  (map(select(.node.country.id == "US")) | .[0]))
+               else
+                 (map(select(.node.country.id == $cc)) | .[0])
+               end)
+            | .node
+            | if . == null then empty else (fmtdate + (if (.attributes // []) | length > 0 then " (" + ([.attributes[].text] | join(", ")) + ")" else "" end)) end
+          ' <<< "$API_RESPONSE" 2>/dev/null | head -1)
         fi
-        if [ ! -z "$USELIMITED" ]; then
-          LIMITED=$($JQ_BIN -r 'def pad2: tostring | if length == 1 then "0" + . else . end; def fmtdate: (.year|tostring) + (if .month then "-" + (.month|pad2) else "" end) + (if .day then "-" + (.day|pad2) else "" end); (.data.title.releaseDates.edges // []) | map(select(.node.country.id == "'"$PREMIERECOUNTRY"'" and ((.node.attributes // []) | map(.text) | any(test("limited"; "i"))))) | .[0]?.node | if . == null then empty else (fmtdate + (if (.attributes // []) | length > 0 then " (" + ([.attributes[].text] | join(", ")) + ")" else "" end)) end' <<< "$API_RESPONSE" 2>/dev/null | head -1)
+        if imdb_flag_enabled "$USELIMITED"; then
+          LIMITED=$($JQ_BIN -r --arg cc "$PREMIERE_CC" --argjson auto "$PREMIERE_AUTO" '
+            def pad2: tostring | if length == 1 then "0" + . else . end;
+            def fmtdate: (.year|tostring) + (if .month then "-" + (.month|pad2) else "" end) + (if .day then "-" + (.day|pad2) else "" end);
+            (.data.title.releaseDates.edges // [])
+            | map(select((.node.attributes // []) | map(.text) | any(test("limited"; "i"))))
+            | (if $auto == 1 then
+                 ((map(select(.node.country.id == $cc)) | .[0]) //
+                  (map(select(.node.country.id == "US")) | .[0]))
+               else
+                 (map(select(.node.country.id == $cc)) | .[0])
+               end)
+            | .node
+            | if . == null then empty else (fmtdate + (if (.attributes // []) | length > 0 then " (" + ([.attributes[].text] | join(", ")) + ")" else "" end)) end
+          ' <<< "$API_RESPONSE" 2>/dev/null | head -1)
         fi
 
         METASCORE=$($JQ_BIN -r '.data.title.metacritic.metascore.score // empty' <<< "$API_RESPONSE")
         METAREVIEWS=$($JQ_BIN -r '.data.title.metacritic.metascore.reviewCount // empty' <<< "$API_RESPONSE")
         METACLEAN="$METASCORE"
 
-        COMMENTSHORT="User Reviews: N/A"
-        COMMENTSHORTCLEAN="N/A"
+        REVIEW_SUMMARY=""
+        REVIEW_TEXT=""
+        if imdb_flag_enabled "$SHOWCOMMENTSHORT" || imdb_flag_enabled "$SHOWCOMMENT"; then
+          REVIEW_SUMMARY=$($JQ_BIN -r '(.data.title.featuredReviews.edges[0].node.summary.originalText // empty)' <<< "$API_RESPONSE" 2>/dev/null)
+          REVIEW_TEXT=$($JQ_BIN -r '(.data.title.featuredReviews.edges[0].node.text.originalText.plainText // empty)' <<< "$API_RESPONSE" 2>/dev/null)
+        fi
+        COMMENTSHORT=""
+        COMMENTSHORTCLEAN=""
         COMMENT=""
         COMMENTCLEAN=""
+        if [ -n "$REVIEW_SUMMARY" ]; then
+          COMMENTSHORTCLEAN=$(printf '%s' "$REVIEW_SUMMARY" | sed "s/\"/$QUOTECHAR/g")
+          COMMENTSHORT="User Reviews: $COMMENTSHORTCLEAN"
+        fi
+        if [ -n "$REVIEW_TEXT" ]; then
+          COMMENT=$(printf '%s' "$REVIEW_TEXT" | sed "s/\"/$QUOTECHAR/g")
+          COMMENTCLEAN=$(printf '%s' "$COMMENT" | sed "s/^\ *//g" | sed "s/\ *$//g" | tr '\n' '|' | sed "s/[ /]*$//")
+        fi
 
         ONELINE="$BOLD$TITLE$BOLD [$COUNTRYCLEAN]: $GENRECLEAN - $BOLD$RATINGCLEAN$BOLD - $IMDBURL"
 
-        if [ ! -z "$USEBUSINESS" ]; then
+        if imdb_flag_enabled "$USEBUSINESS"; then
           BUDGET=$($JQ_BIN -r '.data.title.productionBudget.budget.amount // empty' <<< "$API_RESPONSE")
           BUDGET_CUR=$($JQ_BIN -r '.data.title.productionBudget.budget.currency // "USD"' <<< "$API_RESPONSE")
           OPENING=$($JQ_BIN -r '.data.title.openingWeekendGross.gross.total.amount // empty' <<< "$API_RESPONSE")
@@ -610,13 +748,22 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
           GROSS_CUR=$($JQ_BIN -r '.data.title.worldwide.total.currency // "USD"' <<< "$API_RESPONSE")
 
           if [ -n "$OPENING" ]; then
-            BUSINESSSHORT="$OPENING_CUR $(fmtnum "$OPENING")"
+            BUSINESSSHORT="$OPENING_CUR $(imdb_fmtnum "$OPENING")"
+            BUSINESS="Opening Weekend: $OPENING_CUR $(imdb_fmtnum "$OPENING")"
           fi
           if [ -n "$BUDGET" ]; then
-            BUSINESS="Budget: $BUDGET_CUR $(fmtnum "$BUDGET")"
+            if [ -n "$BUSINESS" ]; then
+              BUSINESS="$BUSINESS"$'\n'"Budget: $BUDGET_CUR $(imdb_fmtnum "$BUDGET")"
+            else
+              BUSINESS="Budget: $BUDGET_CUR $(imdb_fmtnum "$BUDGET")"
+            fi
           fi
           if [ -n "$GROSS" ]; then
-            BUSINESS="$BUSINESS"$'\n'"Worldwide Gross: $GROSS_CUR $(fmtnum "$GROSS")"
+            if [ -n "$BUSINESS" ]; then
+              BUSINESS="$BUSINESS"$'\n'"Worldwide Gross: $GROSS_CUR $(imdb_fmtnum "$GROSS")"
+            else
+              BUSINESS="Worldwide Gross: $GROSS_CUR $(imdb_fmtnum "$GROSS")"
+            fi
           fi
         fi
       fi
@@ -643,24 +790,19 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
       rmdir "$GLROOT/$IMDBLKL/$INFOTEMPNAME" >/dev/null 2>&1
     fi
   else
-    BUSINESS=""
-    BUSINESSSHORT=""
-    BUSINESSSCREENS=""
-    ISLIMITED=""
-
-    if [ ! -z "$USEBOM" ]; then
+    if imdb_flag_enabled "$USEBOM"; then
       BOMURL="https://www.boxofficemojo.com/title/${IMDB_ID}/"
-      BOM_RESPONSE=$(curl "$CURLFLAGS" -s -A "$USERAGENT" --connect-timeout "$IMDBAPI_TIMEOUT" "$BOMURL" 2>/dev/null)
+      BOM_RESPONSE=$(curl $CURLFLAGS -s -A "$USERAGENT" --connect-timeout "$IMDBAPI_TIMEOUT" "$BOMURL" 2>/dev/null)
       if [ -n "$BOM_RESPONSE" ]; then
         BOMRELEASEGROUP=$(echo "$BOM_RESPONSE" | sed -n -E 's|.*<option value="(/releasegroup/gr[0-9]+/)">Original Release</option>.*|\1|p')
         if [ -n "$BOMRELEASEGROUP" ]; then
           BOMURLRELEASEGROUP="https://www.boxofficemojo.com${BOMRELEASEGROUP}"
-          BOM_RELEASE=$(curl "$CURLFLAGS" -s -A "$USERAGENT" --connect-timeout "$IMDBAPI_TIMEOUT" "$BOMURLRELEASEGROUP" 2>/dev/null)
+          BOM_RELEASE=$(curl $CURLFLAGS -s -A "$USERAGENT" --connect-timeout "$IMDBAPI_TIMEOUT" "$BOMURLRELEASEGROUP" 2>/dev/null)
           BOMRELEASE=$(echo "$BOM_RELEASE" | sed -n -E 's|.*<a class="a-link-normal" href="(/release/rl[0-9]+/)[^\"]*">Domestic[^\n]*</a>.*|\1|p' | head -1)
           if [ -n "$BOMRELEASE" ]; then
             BOMURLRELEASE="https://www.boxofficemojo.com${BOMRELEASE}"
-            BOM_DETAIL=$(curl "$CURLFLAGS" -s -A "$USERAGENT" --connect-timeout "$IMDBAPI_TIMEOUT" "$BOMURLRELEASE" 2>/dev/null)
-            if [ ! -z "$USEWIDEST" ]; then
+            BOM_DETAIL=$(curl $CURLFLAGS -s -A "$USERAGENT" --connect-timeout "$IMDBAPI_TIMEOUT" "$BOMURLRELEASE" 2>/dev/null)
+            if imdb_flag_enabled "$USEWIDEST"; then
               BUSINESSSCREENS=$(echo "$BOM_DETAIL" | sed -n -E 's|.*<div[^>]*><span>Widest Release</span><span>([0-9,]+) theaters</span></div>.*|\1|p' | head -1 | tr -d ',')
             else
               BUSINESSSCREENS=$(echo "$BOM_DETAIL" | sed -n -E 's|.*<div[^>]*><span>Opening</span><span><span class="money">[0-9,$]+</span><br/>*([0-9,]+)$|\1|p' | head -1 | tr -d ',')
@@ -694,7 +836,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
     echo "$DEBUGCOUNT : USEBOT = '$USEBOT'"  
    fi
 
-   if [ ! -z "$USEBOT" ]; then
+   if imdb_flag_enabled "$USEBOT"; then
 
 # Time to put stuff out so the bot can read it.
 ###############################################
@@ -725,10 +867,10 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
     if [ ! -z "$RATING" ] && [ -z "$BOTONELINE" ]; then
      imdb_write_log "$RATING"
     fi
-    if [ ! -z "$SHOWMETACRITIC" ] && [ ! -z "$METASCORE" ] && [ -z "$BOTONELINE" ]; then
+    if imdb_flag_enabled "$SHOWMETACRITIC" && [ ! -z "$METASCORE" ] && [ -z "$BOTONELINE" ]; then
      imdb_write_log "Metacritic..: $METASCORE/100 ($METAREVIEWS reviews)"
     fi
-    if [ ! -z "$SHOWSTAR" ] && [ -z "$BOTONELINE" ] && [ ! -z "$CASTLEADNAME" ]; then
+    if imdb_flag_enabled "$SHOWSTAR" && [ -z "$BOTONELINE" ] && [ ! -z "$CASTLEADNAME" ]; then
      imdb_write_log "Starring.....: $CASTLEADNAME as $CASTLEADCHAR"
     fi
     if [ ! -z "$RUNTIME" ] && [ -z "$BOTONELINE" ]; then
@@ -755,7 +897,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
     elif [ ! -z "$PLOT" ] && [ ! "$TAGPLOT" = "NONE" ] && [ -z "$BOTONELINE" ]; then
      imdb_write_log "$PLOT"
     fi
-    if [ ! -z "$SHOWCOMMENTSHORT" ] && [ ! "$COMMENTSHORT" = "User Reviews:" ] && [ -z "$BOTONELINE" ]; then
+    if imdb_flag_enabled "$SHOWCOMMENTSHORT" && [ ! -z "$COMMENTSHORT" ] && [ -z "$BOTONELINE" ]; then
      imdb_write_log "$COMMENTSHORT"
     fi
     if  [ ! -z "$BOTONELINE" ]; then
@@ -777,7 +919,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
         MYOWNFORMAT1="$(echo "${MYOWNFORMAT1}" | sed "s^$MYOWNSTRING^$MYOWNEMPTY^g")"
        fi
       done
-      if [ "$IMDBSPLITLINES" = "YES" ]; then
+      if imdb_flag_enabled "$IMDBSPLITLINES"; then
        LINE1="${MYOWNFORMAT1%%\\n*}"
        LINE2="${MYOWNFORMAT1#*\\n}"
         if [ "$LINE1" != "$LINE2" ]; then
@@ -802,7 +944,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 ##############################
 
     # Preserve the .imdb file's mtime across the rewrite (rescan only).
-    if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ]; then
+    if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ]; then
      rm -f "$IMDTIME_CARRIER" >/dev/null 2>&1
      if [ -f "$IMDBLNK" ]; then
       touch -r "$IMDBLNK" "$IMDTIME_CARRIER" >/dev/null 2>&1
@@ -821,7 +963,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
     if [ ! -z "$RATING" ]; then
      echo "$RATING" | fold -s -w "$IMDBWIDTH" | head -n 1 >> "$IMDBLNK"
     fi
-    if [ ! -z "$SHOWMETACRITIC" ] && [ ! -z "$METASCORE" ]; then
+    if imdb_flag_enabled "$SHOWMETACRITIC" && [ ! -z "$METASCORE" ]; then
      echo "Metacritic..: $METASCORE/100 ($METAREVIEWS reviews)" | fold -s -w "$IMDBWIDTH" | head -n 1 >> "$IMDBLNK"
     fi
     if [ ! -z "$TAGLINE" ]; then
@@ -859,9 +1001,9 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
     if [ ! -z "$PLOT" ]; then
      echo "-" >> "$IMDBLNK"
      #echo "$PLOT" | fold -s -w "$IMDBWIDTH" >> "$IMDBLNK"
-     echo "$PLOT" | sed s/"$NEWLINE"//g | fold -s -w "$IMDBWIDTH" >> "$IMDBLNK"
+     printf '%s\n' "$PLOT" | sed s/"$NEWLINE"//g | imdb_wrap_utf8 "$IMDBWIDTH" >> "$IMDBLNK"
     fi
-    if [ ! -z "$SHOWCOMMENT" ] && [ ! -z "$COMMENT" ]; then
+    if imdb_flag_enabled "$SHOWCOMMENT" && [ ! -z "$COMMENT" ]; then
      echo "---" >> "$IMDBLNK"
      echo "User Review:" >> "$IMDBLNK"
      echo "$COMMENT" | sed "s/^\ *//g" | sed "s/\ *$//g" | tr -s ' ' | fold -s -w "$IMDBWIDTH" >> "$IMDBLNK"
@@ -906,7 +1048,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
     # Preserve the existing info entry's mtime across the rename (rescan
     # only): snapshot it before the old entry is removed and apply it to the
     # new one after the mv, so a rescan does not change the info date.
-    if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ]; then
+    if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ]; then
      rm -f "$INFOTIME_CARRIER" >/dev/null 2>&1
      OLDINFO="$(ls -1 "$GLROOT$IMDBLKL" | grep -e "$INFOFILENAMEOLDB" | head -n 1)"
      if [ ! -z "$OLDINFO" ] && [ -e "$GLROOT$IMDBLKL/$OLDINFO" ]; then
@@ -918,7 +1060,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
       OLDINFOFILE="$(echo "$OLDINFOFILE" | tr '^' ' ')"
       # On rescans the entry is replaced fully (so a non-empty one is not
       # nested into); otherwise keep the historical non-recursive removal.
-      if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ]; then
+      if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ]; then
        rm -rf "${GLROOT}${IMDBLKL}/${OLDINFOFILE:?}" >/dev/null 2>&1
       else
        rm -f "$GLROOT$IMDBLKL/$OLDINFOFILE" >/dev/null 2>&1
@@ -935,13 +1077,30 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 
 # create a thumbnail?
 
-   if [ "$DOWNLOADTHUMB" = "YES" ]; then
+   if imdb_flag_enabled "$DOWNLOADTHUMB" && [ -n "$TMBURL" ]; then
     FILENAME=$(ls -1Ftr "$GLROOT$IMDBLKL" | grep -v "/" | grep -v "@" | grep -e "[.][nN][fF][oO]" | head -n 1)
-    TMBNAME=$(echo "$FILENAME" | sed "s/\.nfo/.jpg/")
-    if [ ! -z "$USEWGET" ]; then
-     wget "$WGETFLAGS" -U "$USERAGENT" -O "$TMPFILE" --timeout=30 "$GLROOT$IMDBLKL/$TMBNAME" >/dev/null 2>&1
-    elif [ ! -z "$USECURL" ]; then
-     curl "$CURLFLAGS" -A "$USERAGENT" -o "$TMPFILE" --connect-timeout 30 "$GLROOT$IMDBLKL/$TMBNAME" >/dev/null 2>&1
+    if [ -n "$FILENAME" ]; then
+     TMBNAME=$(printf '%s\n' "$FILENAME" | sed -E 's/\.[nN][fF][oO]$/.jpg/')
+     if imdb_make_temp imdbthumb; then
+      THUMBTMP="$IMDB_TEMP_FILE"
+      THUMBDL_OK=0
+      if imdb_flag_enabled "$USEWGET"; then
+       if wget $WGETFLAGS -U "$USERAGENT" -O "$THUMBTMP" --timeout=30 "$TMBURL" >/dev/null 2>&1; then
+        THUMBDL_OK=1
+       fi
+      else
+       if curl $CURLFLAGS -s -A "$USERAGENT" -o "$THUMBTMP" --connect-timeout 30 "$TMBURL" >/dev/null 2>&1; then
+        THUMBDL_OK=1
+       fi
+      fi
+      if [ "$THUMBDL_OK" = "1" ] && [ -s "$THUMBTMP" ]; then
+       if mv -f "$THUMBTMP" "$GLROOT$IMDBLKL/$TMBNAME"; then
+        chmod 644 "$GLROOT$IMDBLKL/$TMBNAME" 2>/dev/null
+       fi
+      else
+       rm -f "$THUMBTMP" 2>/dev/null
+      fi
+     fi
     fi
    fi
 
@@ -950,9 +1109,9 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
    if [ ! -z "$EXTERNALSCRIPTNAME" ]; then
     for EXTERNALNAME in $EXTERNALSCRIPTNAME; do
      if [ "$DEBUG" = "4" ] && [ ! -z "$(head -n 1 "$EXTERNALNAME" | grep -e "/bin/bash")" ]; then
-      bash -x -v "$EXTERNALNAME" "\"$DATE\" \"$IMDBLNK\" \"$IMDBLKL\" \"$IMDBDIR\" \"$IMDBURL\" \"$TITLE\" \"$GENRECLEAN\" \"$RATINGCLEAN\" \"$COUNTRYCLEAN\" \"$LANGUAGECLEAN\" \"$CERTCLEAN\" \"$RUNTIMECLEAN\" \"$DIRECTORCLEAN\" \"$BUSINESSSHORT\" \"$PREMIERE\" \"$LIMITED\" \"$RATINGVOTES\" \"$RATINGSCORE\" \"$TITLENAME\" \"$TITLEYEAR\" \"$BUSINESSSCREENS\" \"$ISLIMITED\" \"$CASTLEADNAME\" \"$CASTLEADCHAR\" \"$TAGLINECLEAN\" \"$PLOTCLEAN\" \"$RATINGBAR\" \"$CASTCLEAN\" \"$COMMENTSHORTCLEAN\" \"$COMMENTCLEAN\" \"$METACLEAN\""
+      bash -x -v "$EXTERNALNAME" "\"$DATE\" \"$IMDBLNK\" \"$IMDBLKL\" \"$IMDBDIR\" \"$IMDBURL\" \"$TITLE\" \"$GENRECLEAN\" \"$RATINGCLEAN\" \"$COUNTRYCLEAN\" \"$LANGUAGECLEAN\" \"$CERTCLEAN\" \"$RUNTIMECLEAN\" \"$DIRECTORCLEAN\" \"$BUSINESSSHORT\" \"$PREMIERE\" \"$LIMITED\" \"$RATINGVOTES\" \"$RATINGSCORE\" \"$TITLENAME\" \"$TITLEYEAR\" \"$BUSINESSSCREENS\" \"$ISLIMITED\" \"$CASTLEADNAME\" \"$CASTLEADCHAR\" \"$TAGLINECLEAN\" \"$PLOTCLEAN\" \"$RATINGBAR\" \"$CASTCLEAN\" \"$COMMENTSHORTCLEAN\" \"$COMMENTCLEAN\" \"$METACLEAN\" \"$TOPRANK\""
      else
-      "$EXTERNALNAME" "\"$DATE\" \"$IMDBLNK\" \"$IMDBLKL\" \"$IMDBDIR\" \"$IMDBURL\" \"$TITLE\" \"$GENRECLEAN\" \"$RATINGCLEAN\" \"$COUNTRYCLEAN\" \"$LANGUAGECLEAN\" \"$CERTCLEAN\" \"$RUNTIMECLEAN\" \"$DIRECTORCLEAN\" \"$BUSINESSSHORT\" \"$PREMIERE\" \"$LIMITED\" \"$RATINGVOTES\" \"$RATINGSCORE\" \"$TITLENAME\" \"$TITLEYEAR\" \"$BUSINESSSCREENS\" \"$ISLIMITED\" \"$CASTLEADNAME\" \"$CASTLEADCHAR\" \"$TAGLINECLEAN\" \"$PLOTCLEAN\" \"$RATINGBAR\" \"$CASTCLEAN\" \"$COMMENTSHORTCLEAN\" \"$COMMENTCLEAN\" \"$METACLEAN\""
+      "$EXTERNALNAME" "\"$DATE\" \"$IMDBLNK\" \"$IMDBLKL\" \"$IMDBDIR\" \"$IMDBURL\" \"$TITLE\" \"$GENRECLEAN\" \"$RATINGCLEAN\" \"$COUNTRYCLEAN\" \"$LANGUAGECLEAN\" \"$CERTCLEAN\" \"$RUNTIMECLEAN\" \"$DIRECTORCLEAN\" \"$BUSINESSSHORT\" \"$PREMIERE\" \"$LIMITED\" \"$RATINGVOTES\" \"$RATINGSCORE\" \"$TITLENAME\" \"$TITLEYEAR\" \"$BUSINESSSCREENS\" \"$ISLIMITED\" \"$CASTLEADNAME\" \"$CASTLEADCHAR\" \"$TAGLINECLEAN\" \"$PLOTCLEAN\" \"$RATINGBAR\" \"$CASTCLEAN\" \"$COMMENTSHORTCLEAN\" \"$COMMENTCLEAN\" \"$METACLEAN\" \"$TOPRANK\""
      fi
      done
     fi
@@ -960,9 +1119,12 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 
 # set the releasedir's date to the release .nfo's date.
 #####################################################
-   RELDIR="$GLROOT$IMDBLKL"
-   [ -d "$RELDIR" ] || RELDIR="$IMDBLKL"
-   if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ] && [ -d "$RELDIR" ]; then
+   RELDIR=""
+   if [ -n "$IMDBLKL" ]; then
+    RELDIR="$GLROOT$IMDBLKL"
+    [ -d "$RELDIR" ] || RELDIR="$IMDBLKL"
+   fi
+   if imdb_flag_enabled "$FIXDIRTIME" && [ ! -z "$RESCAN" ] && [ -n "$RELDIR" ] && [ -d "$RELDIR" ]; then
     NFO="$(ls -1 "$RELDIR"/*.[Nn][Ff][Oo] 2>/dev/null | head -n 1)"
     if [ ! -z "$NFO" ]; then
      touch -r "$NFO" "$RELDIR" >/dev/null 2>&1
@@ -975,9 +1137,9 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 # clean up and make ready for next run.
 #######################################
 
-  grep -F -v "$IMDBLINE" "$IMDBLOG" > "$TMPFILE"
-  cat "$TMPFILE" > "$IMDBLOG"
-  : > "$TMPFILE"
+  if ! imdb_queue_remove "$IMDBLOG" "$IMDBLINE"; then
+   break
+  fi
  done
  : > "$TMPRESCANFILE"
  : > "$IMDBPID"

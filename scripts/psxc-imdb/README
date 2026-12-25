@@ -64,7 +64,8 @@ This script will (like a great deal of other scripts) read the imdb-url in a
 with this script?
 Well, unlike the others, this do not require tcl or perl in able to work, but it
 do support some external scripts to accomodate for pre-support and speedier irc-
-channel output. In it's basic form, it's a single, small(?) file.
+channel output. In its basic form it uses the main script (psxc-imdb.sh), the
+shared library (psxc-imdb-lib.sh) and the config file (psxc-imdb.conf).
 
 - It will output imdb information in irc-channel(s).
 - It supports pre/group/private dirs and pre'ing of releases.
@@ -86,8 +87,8 @@ channel output. In it's basic form, it's a single, small(?) file.
 - Sanity-check - this will help you set things up, and check your environment when
   doing upgrades.
 - Easy upgrading - the configs are in separate files, so an upgrade can be done
-  without the need to reconfigure. The CHANGELOG, UPGRADING and diff-files (found
-  in the diff/ directory) will help you, depending on the level you know *nix.
+  without the need to reconfigure. The CHANGELOG and UPGRADING will help you,
+  depending on the level you know *nix.
 - Versatile - run the script from crontab or a sitebot, or totally within glftpd's
   chroot'ed environment.
 - An extra feature is the ability to extract release dates of releases from
@@ -105,10 +106,14 @@ off altogether.
 
 NEEDED BINARIES:
 ----------------
-There is a few binaries that needs to be availible in your path, and in glftpd's
-/bin directory. Running psxc-imdb-sanity.sh (found in the extras/ directory) will
-check to see if you have them all. It will also check to see if you have all the
-needed libs the bins need, and copy them if needed.
+The main script requires bash 4 or newer, curl, jq and awk. Standard POSIX
+utilities (grep, sed, tr, cut, head, tail, fold, find, stat, date, mkdir, mv,
+rm, cp, mktemp, touch, ps, sleep, ln, readlink, rmdir) are expected too. They
+need to be available in your PATH and, for chrooted setups, in glftpd's /bin
+directory. jq is also auto-detected alongside the scripts or at /bin/jq.
+Running psxc-imdb-sanity.sh (found in the extras/ directory) will check that
+they are available. It will also check for needed libs and copy them into the
+chroot if needed.
 
 
 
@@ -122,11 +127,12 @@ for following this guide - in fact, it is encouraged to go over all of these
 steps to make sure the installer did the right thing. It will help you set up
 paths etc, which can be tediuos.
 
-1.  Edit psxc-imdb.sh and psxc-imdb.conf.
+1.  Edit psxc-imdb.conf.
 
-2.  Copy psxc-imdb.sh and psxc-imdb.conf:
+2.  Copy psxc-imdb.sh, psxc-imdb-lib.sh and psxc-imdb.conf:
 
-     cp psxc-imdb.sh /glftpd/bin && chmod +x /glftpd/bin/psxc-imdb.sh
+     cp psxc-imdb.sh psxc-imdb-lib.sh /glftpd/bin &&
+       chmod +x /glftpd/bin/psxc-imdb.sh && chmod 644 /glftpd/bin/psxc-imdb-lib.sh
      cp psxc-imdb.conf /glftpd/etc && chmod +r /glftpd/etc/psxc-imdb.conf
 
 3.  Run psxc-imdb-sanity.sh - this will set up a few files and check your setup.
@@ -299,18 +305,18 @@ what is closest to your setup.
    and that the PRETRIGGER is correct. Also look over the rest of the
    pre-settings. Change GLLOG to your alternative logfile.
 
-   In psxc-imdb-bot.tcl, verify that psxc(IMDBSCRIPT), psxc(IMDBCHANNEL),
-   psxc(PRELOG) and psxc(PRESCRIPT) are correct. Change psxc(USEPRE) and
-   psxc(USEFULL) to "YES". Change psxc(IMDBMOVIE) to what you set GLLOG
-   to in psxc-imdb.conf.
+   In psxc-imdb.tcl, verify that psxc(IMDBSCRIPT), psxc(IMDBCHANNEL),
+   psxc(PRELOG), psxc(PRESCRIPT) and psxc(IMDBMOVIE) are correct.
+   Change psxc(USEPRE) and psxc(USEFULL) to "YES". Change psxc(IMDBMOVIE)
+   to what you set GLLOG to in psxc-imdb.conf.
 
-   Add the tcl's:
+   Add the tcl and zpt:
 
-     1. Copy the tcl files to your eggdrop's scripts-dir:
-          cp old/*.tcl /glftpd/sitebot/scripts/
+     1. Copy the tcl and zpt files to your eggdrop's scripts-dir:
+          cp *.tcl *.zpt /glftpd/sitebot/pzs-ng/plugins/
      
      2. Add the following in your eggdrop.conf:
-          source scripts/psxc-imdb-bot.tcl
+          source pzs-ng/plugins/psxc-imdb.tcl
      
      3. Edit the new tcl files (yes, both. At least check to see if the
         variables are okay for your setup).
@@ -348,14 +354,14 @@ ADDING SITEBOT SUPPORT (OPTIONAL):
    about this because there are way to many botscripts out there, but I will
    try to describe the procedure in a more or less generic way.
    
-   The normal approach is to use a trigger for output. The default way (using
-   the UPDATE: trigger) will be sufficient for most I believe.
+   The normal approach is to use a trigger for output. The default for pzs-ng
+   is IMDB:; other bot setups commonly use UPDATE:. Either will be sufficient
+   for most I believe.
    
    For those with skills on their bot it's possible to change the trigger and
    add a special one for imdb output. Info on how this should be done is described
    a bit further down.
-   DO NOT CHANGE THE TRIGGER TO IMDB: (or whatever) unless you know what you are
-   doing!
+   DO NOT CHANGE THE TRIGGER unless you know what you are doing!
    
    If you prefer to log imdb-info to a special file, or are unable to use the
    default glftpd.log for some reason, you should use the "full" feature.
@@ -444,6 +450,61 @@ USING LOCALIZED IMDB URLS (OPTIONAL):
    psxc-imdb-find.sh results. Leave LOCALURL="" (default) for standard
    English URLs.
 
+CERTIFICATE COUNTRY SELECTION (OPTIONAL):
+.........................................
+   By default CERTCOUNTRY="AUTO" follows the release-directory language token
+   used for AKA titles (e.g. .german. -> DE certificate, .french. -> FR). In
+   scene naming English releases carry no language tag, so a missing token
+   (or an English/EN token) means English/US. If a recognized non-English
+   language's country has no certificate, US is used as fallback (or no
+   certificate if US is also absent). Set CERTCOUNTRY="US" (or another country
+   code) to force a country.
+   CERTIFICATIONNUM="ALL" lists all available certificates (legacy "AUTO"
+   and 99 values are accepted as aliases). CERTIFICATIONNUM=1 is the default;
+   values above 1 list up to that many certificates preferred-country first
+   (maximum 50).
+
+PREMIERE / LIMITED DATE COUNTRY (OPTIONAL):
+...........................................
+   PREMIERECOUNTRY="AUTO" (default) picks the country for premiere and
+   limited-date lookups from the release-directory language token, using the
+   same mapping as CERTCOUNTRY (missing/English means US). If the selected
+   country has no matching date, US is used as fallback. Set a country code
+   such as "US" or "GB" to always use that country.
+
+LOCALIZED PLOT TEXT:
+....................
+   Plot text follows the release-directory language token using IMDb's
+   supported text locales: English (en-US), French (fr-FR), German (de-DE),
+   Italian (it-IT), Spanish (es-ES), Portuguese (pt-BR), Hindi (hi-IN) and
+   Japanese (ja-JP). If the token is missing or unsupported, or IMDb has no
+   translation, the plot falls back to English. Titles continue to use
+   AKA/USEORIGTITLE selection; English tokens map to US, and Japanese aliases
+   .jpn., .jap. and .ja. are recognized alongside the full japanese token.
+   Portuguese plot text uses Brazil (pt-BR) as IMDb does not provide Portuguese
+   (Portugal) plot text.
+
+BOX OFFICE / SCREENS DATA (OPTIONAL):
+.....................................
+   USEBOM="YES" fetches the opening-weekend theater count from Box Office Mojo
+   and populates %imdbnumscreens and %imdbislimited for MYOWN/SPECIAL output,
+   addon arguments, and the SCREENS/ISLIMITED placeholders in INFOFILENAME.
+   It makes three requests to boxofficemojo.com using CURLFLAGS and USERAGENT.
+   It does not add screens data to the .imdb file.
+
+   USEWIDEST="YES" makes USEBOM use the "Widest Release" theater count instead
+   of the default "Opening" count (requires USEBOM="YES").
+
+   LIMITEDYES/LIMITEDNO (default "limited"/"not limited") are assigned to
+   ISLIMITED when the screen count is below/at least 500.
+
+   USEBUSINESS="YES" fetches opening-weekend gross, budget and worldwide gross
+   for the bot's Opening Stats line (%imdbbusinessdata/BUSINESSSHORT) and the
+   Business Data block in .imdb. It is independent of USEBOM.
+
+   If Box Office Mojo data is unavailable, USEBOM leaves screens/ISLIMITED empty
+   (formatted as N/A/unknown where applicable) without aborting the lookup.
+
 USING THE "FULL" FEATURE (OPTIONAL):
 ....................................
    At times your default botscript cannot handle the imdb output. Or you might decide
@@ -472,7 +533,7 @@ psxc-symlink-maker.sh - Sort your movie-releases based on a number of things, fr
                         type of movie (genre) to ranking on imdb (top250). Symlinks
                         will be created in special dirs.
                         
-psxc-dotimdb.pl       - This perl addon will reformat your .imdb output. See
+psxc-imdb-dotimdb.pl  - This perl addon will reformat your .imdb output. See
                         README.psxc-imdb-dotimdb for example outputs.
 
 With the example script found in addons/ you should be able to write your own addon,
@@ -503,17 +564,13 @@ psxc-imdb-find.sh   - This files is needed for your bot to answer to
 
 OTHER:
 ------
+libcopy.sh          - copies needed libs to your chroot.
 makeclean.sh        - just a small script removing empty lines and comments from
                       files, and output the content to screen (STDOUT).
-makediff.sh         - this is what I use to make the patch-files under diff/.
-psxc-depcheck       - This will check library dependencies in glftpd's bin dir
-                      and copy the missing libs to glftpd's chroot. A similar
-                      feature is included in psxc-imdb-sanity.sh.
-psxc-zs-c-patches   - A patch for DarkOne's Project-ZS which will execute a
-                      script on .nfo uploads.
-xl-genrefind        - A bot-addon which searches .imdb files and outputs what
-                      it finds to the user. This script is done by xoLax.
-dZS-patch           - A blurb about rehashing bots, and the effect of it.
+makediff.sh         - makes a patch/diff file of your modified files.
+stripcr.sh          - strips CR from files.
+psxc-depcheck_v0.1.tgz - dependency checker; a similar feature is included in
+                      psxc-imdb-sanity.sh.
 
 
 
@@ -547,9 +604,9 @@ It will also call up any addons you've selected, sending the variables to them.
 
 KNOWN BUGS:
 -----------
-None as far as I know. I have not tested it extensively on international movies,
-and it may fail on movies using chars not in the ASCII-table. If you find a movie
-it fails on, or a .info it cannot extract the url, please let me know.
+None as far as I know. International titles and UTF-8 text are supported via
+the GraphQL API and UTF-8-aware plot/format handling. If you find a movie that
+fails or a .nfo it cannot extract the URL from, please report it.
 
 
 

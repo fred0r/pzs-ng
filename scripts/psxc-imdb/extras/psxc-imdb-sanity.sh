@@ -9,11 +9,11 @@
 # and chmod'ed world read-writable.
 
 # version number. do not change.
-VERSION=3.2.1
+VERSION=3.2.3
 
 # needed binaries. do not change.
-BINARIES="date cat echo cut curl jq grep head sed awk fold rm bash ls basename dirname chmod ps wc"
-BINARIESCHROOT="wc grep tr sed head echo bash chmod basename pwd curl jq"
+BINARIES="date cat echo cut curl jq grep head sed awk fold rm bash ls basename dirname chmod ps wc tr tail mkdir mv cp mktemp stat find touch sleep ln readlink rmdir"
+BINARIESCHROOT="wc grep tr sed head echo bash chmod basename pwd curl jq awk mkdir mv cp rm date ps stat sleep mktemp touch cat tail cut ln readlink rmdir find fold ls dirname"
 
 ## End of config ##
 ###################
@@ -191,7 +191,7 @@ imdb_load_config || exit 0
    echo "    Please make sure you're using bash v2.05 or newer."
   fi
   echo -n "Verifying that curl works ..."
-  curlerror="`curl -s -A "psxc-imdb-sanity" --connect-timeout 10 https://www.imdb.com -o /dev/null 2>&1`"
+  curlerror="`curl $CURLFLAGS -s -A "psxc-imdb-sanity" --connect-timeout 10 https://www.imdb.com -o /dev/null 2>&1`"
   if [ $? -eq 0 ]; then
    echo " looks good."
   else

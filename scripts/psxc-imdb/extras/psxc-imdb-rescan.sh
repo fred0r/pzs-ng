@@ -17,7 +17,7 @@
 ########
 
 # Version. No need to change
-VERSION=3.2.1
+VERSION=3.2.3
 
 # Path to psxc-imdb.sh. Auto-detected from this script's location
 # (both are deployed to the same dir, e.g. /bin inside the chroot).
@@ -82,34 +82,55 @@ imdb_load_config || exit 1
 
 MYTMPRESCANFILE=$(strip_glroot "$TMPRESCANFILE")
 IMDBPIDCHROOTED=$(strip_glroot "$IMDBPID")
+LOCKDIR="${IMDBPIDCHROOTED}.lock"
+
+imdb_rescan_cleanup() {
+ local first
+ if [ -n "${IMDBPIDCHROOTED:-}" ] && [ -f "$IMDBPIDCHROOTED" ]; then
+  first="$(head -n 1 "$IMDBPIDCHROOTED" 2>/dev/null)"
+  if [ "$first" = "$$" ]; then
+   if [ -n "${QUEUED:-}" ]; then
+    echo "-1" > "$IMDBPIDCHROOTED"
+   else
+    : > "$IMDBPIDCHROOTED"
+   fi
+  fi
+ fi
+ if [ -n "${LOCKDIR:-}" ]; then
+  imdb_lock_release "$LOCKDIR"
+ fi
+ return 0
+}
 
 echo "Checking to see if psxc-imdb is running..."
 # If the PID is -1, it means we had psxc-imdb-rescan started in queuemode before
-[[ ! -z "`cat $IMDBPIDCHROOTED`" && ( ( 1 -eq "`cat $IMDBPIDCHROOTED | wc -l`" && -1 -ne "`cat $IMDBPIDCHROOTED`" ) || 2 -eq "`cat $IMDBPIDCHROOTED | wc -l`" ) ]] &&
- sleep 1
-IMDBPIDF="$(cat "$IMDBPIDCHROOTED")"
-[[ ! -z "$IMDBPIDF" && ( ( 1 -eq "$(echo $IMDBPIDF | wc -l)" && -1 -ne "`cat $IMDBPIDCHROOTED`" ) || 2 -eq "`cat $IMDBPIDCHROOTED | wc -l`" ) ]] &&
- echo "I'm sorry. It looks to me that psxc-imdb or psxc-imdb-rescan is already running." &&
- echo "I cannot perform a rescan while this is the case. Please try again a bit later." &&
+IMDBPIDF="$(head -n 1 "$IMDBPIDCHROOTED" 2>/dev/null)"
+if [ -n "$IMDBPIDF" ] && [ "$IMDBPIDF" != "-1" ] &&
+   imdb_pid_alive "$IMDBPIDF"; then
+ echo "I'm sorry. It looks to me that psxc-imdb or psxc-imdb-rescan is already running."
+ echo "I cannot perform a rescan while this is the case. Please try again a bit later."
  exit 2
-
+fi
+if ! imdb_run_lock_acquire "$LOCKDIR"; then
+ echo "I'm sorry. It looks to me that psxc-imdb or psxc-imdb-rescan is already running."
+ echo "I cannot perform a rescan while this is the case. Please try again a bit later."
+ exit 2
+fi
+trap imdb_rescan_cleanup EXIT
 echo $$ > "$IMDBPIDCHROOTED"
 
-if [ ! -z "$(echo "$@" | grep -e "[-][nNqQ][oOUu][bBfFaAEe][oOiIdDUu][tTlLdDEe]")" ]; then
- PSXCFLAG=0
-
- [[ ! -z "`echo "$@" | grep -e "[nN][oO][bB][oO][tT]"`" ]] &&
-  let PSXCFLAG=PSXCFLAG+1
- [[ ! -z "`echo "$@" | grep -e "[nN][oO][fF][iI][lL][eE]"`" ]] &&
-  let PSXCFLAG=PSXCFLAG+2
- [[ ! -z "`echo "$@" | grep -e "[nN][oO][aA][dD][dD][oO][nN]"`" ]] &&
-  let PSXCFLAG=PSXCFLAG+4
- [[ ! -z "`echo "$@" | grep -e "[Qq][Uu][Ee][Uu][Ee]"`" ]] &&
-  QUEUED=1 && echo "-1" >> "$IMDBPIDCHROOTED"
-
- echo $PSXCFLAG >$MYTMPRESCANFILE
-
-fi
+PSXCFLAG=0
+QUEUED=""
+[[ ! -z "`echo "$@" | grep -e "[nN][oO][bB][oO][tT]"`" ]] &&
+ let PSXCFLAG=PSXCFLAG+1
+[[ ! -z "`echo "$@" | grep -e "[nN][oO][fF][iI][lL][eE]"`" ]] &&
+ let PSXCFLAG=PSXCFLAG+2
+[[ ! -z "`echo "$@" | grep -e "[nN][oO][aA][dD][dD][oO][nN]"`" ]] &&
+ let PSXCFLAG=PSXCFLAG+4
+[[ ! -z "`echo "$@" | grep -e "[Qq][Uu][Ee][Uu][Ee]"`" ]] &&
+ QUEUED=1 && echo "-1" >> "$IMDBPIDCHROOTED"
+export PSXC_IMDB_RESCAN_FLAGS="$PSXCFLAG"
+[ -e "$MYTMPRESCANFILE" ] && : > "$MYTMPRESCANFILE" 2>/dev/null
 
 # FIXDIRTIME is scoped to rescan runs; -nofile means nothing in the release
 # dir may change, so it is not set then.
@@ -152,7 +173,7 @@ else
 fi
 
 echo "Done."
-echo "-1" > "$IMDBPIDCHROOTED"
-[[ -z "$QUEUED" ]] && : > "$IMDBPIDCHROOTED"
+imdb_rescan_cleanup
+trap - EXIT
 
 exit 0

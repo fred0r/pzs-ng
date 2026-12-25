@@ -17,15 +17,15 @@
    - GLLOG - This variable should be set to the path to glftpd.log
    - TRIGGER - Set this to whatever you like, but remember it. In this example
                  I will use "IMDB:" as TRIGGER.
-   - LOGFORMAT - Here you have 3 options. The default (empty) will use the
+   - LOGFORMAT - Here you have 3 options. An empty value will use the
                  standard formatting options. "SPECIAL" will send all
                  variables out in a list, which makes it easy for the bot
                  to pick them up and format them in the order you like.
-                 "MYOWN" will format the output within psxc-imdb.sh, and
-                 paste one long string of output.
-                 If LOGFORMAT is set to "" or "MYOWN", there should be no
-                 special need to change your dZSbot.tcl, unless the default
-                 TRIGGER (UPDATE:) doesn't work.
+                 "MYOWN" (the pzs-ng default) will format the output within
+                 psxc-imdb.sh, and paste one long string of output.
+                 If LOGFORMAT is set to "MYOWN", there should be no special
+                 need to change your dZSbot.tcl, unless your configured
+                 TRIGGER doesn't work.
                  (In all cases, the last variable passed is the name of the
                  channel or person/nick who requested the information, if
                  the !imdb addon was used. This is of little or no interest
@@ -87,6 +87,14 @@ set announce(IMDB)      "-%sitename- \[\00304%section\003\] - %boldIMDB:%bold %b
 ############################################################################
 
 # Example from the movie "Ken Park"
+
+# NOTE: The values below are from an older release and are kept as a
+# formatting illustration; some details (URLs, ratings, bars, certification
+# formatting, etc.) differ in current releases.
+#
+# Optional data dependencies:
+# %imdbbusinessdata requires USEBUSINESS="YES" in psxc-imdb.conf.
+# %imdbnumscreens and %imdbislimited require USEBOM="YES" in psxc-imdb.conf.
 
 # %imdbdirname       = "Ken.Park.2002.Limited.DVDRip.XviD-EPiC"
 # %imdburl           = "https://www.imdb.com/title/tt0209077"

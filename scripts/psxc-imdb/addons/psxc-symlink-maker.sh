@@ -1,5 +1,4 @@
 #!/bin/bash
-LANG="C.utf8"
 
 # psxc-symlink-maker
 # an example addon for psxc-imdb
@@ -18,7 +17,7 @@ LANG="C.utf8"
 ############################################################################
 
 # version number. no need to change
-VERSION=3.2.1
+VERSION=3.2.3
 
 # Where should symlinks be put? This is relative to $GLROOT.
 SYMLINK_PATH=/site/MOVIES_SORTED
@@ -26,7 +25,9 @@ SYMLINK_PATH=/site/MOVIES_SORTED
 # What should we sort after? 0 disables, 1 enables.
 # Genre is *all* genres listed. Year is, well, the year. Score is based on
 # the score without decimal (0 to 10). Title is based on the first letter/number
-# in the title. Group is releasegroup, and date is date the release was uploaded.
+# of the release directory name. Group is releasegroup, and date is the release
+# file/dir date. Language uses the release directory language token. Director
+# uses only the first/main director.
 SORT_BY_GENRE=1
 SORT_BY_YEAR=1
 SORT_BY_SCORE=1
@@ -55,9 +56,9 @@ SORT_BY_CASTLEADNAME_NAME="Sorted.by.Leading.Actor"
 SORT_BY_CASTING_NAME="Sorted.by.Actors"
 
 # If you wish to use SORT_BY_DATE, enter here the format you wish to use.
-# This will be prefixed the name of the release. Please take note that this
-# is the date this script is run, not when the dir was created (In case
-# you're thinking of doing a rescan, this date will definitely be wrong).
+# This will be prefixed to the release name. When empty (default), the date is
+# taken from the mtime of .message, a CD/DVD/disc subdir, the .nfo, or the
+# release directory itself via get_file_date().
 #SORT_BY_DATE_FORMAT="`date +"%Y.%m.%d-%H%M-.-"`"
 SORT_BY_DATE_FORMAT=""
 
@@ -96,7 +97,9 @@ SORT_BY_CHAR_OTHER=""
 # Titles, directors, castnames, ... can have chars not being "A-Za-z0-9_\-()."
 # in them, do you want to allow those, or have them substituted by a given char?
 # If SPECIAL_CHAR_LIST and SPECIAL_CHAR_SUBS_LIST are not empty, those substitutions
-# will be done first; any special chars left are replaced by this setting.
+# will be done first using a detected UTF-8 locale (C.UTF-8); if no working
+# UTF-8 locale is available, that substitution is skipped. Any special chars
+# left are replaced by this setting.
 # Leave empty to allow special chars, else give a single char to replace with.
 # Do not use / or %.
 SPECIAL_CHAR_REPLACER=""
@@ -148,25 +151,17 @@ imdb_load_config || exit 1
 
 parse_imdb_args "$@"
 
-# Build a relative symlink target. $1 = number of subdir levels under
-# $SYMLINK_PATH. FTP clients never see /site, so climb up past the site root
-# (N+1 levels) then descend into the release path with the leading /site/
-# stripped. e.g. a Genre link at /site/MOVIES_SORTED/Sorted.by.Genre/Drama/
-# to /site/movies-hd/abhahaha stores ../../../movies-hd/abhahaha.
-relative_target() {
- local levels="$1" up="" i=0
- while [ $i -le "$levels" ]; do
-  up="$up../"
-  i=$((i+1))
- done
- echo "$up${IMDBRELPATH#/site/}"
+# Serialize sorting/cleanup runs (including standalone/crontab invocations)
+# with a dedicated lock in the log area.
+LOCKDIR="$(imdb_shared_lock_path "${TMPFILE:-}" "psxc-symlink-maker.lock")"
+symlink_maker_cleanup() {
+ [ -n "${LOCKDIR:-}" ] && imdb_lock_release "$LOCKDIR"
 }
-
-# mkdir -p with mode 0777 for every newly created level. With -p, -m only
-# applies to the deepest directory, so set the umask instead.
-make_dir777() {
- ( umask 000; mkdir -p "$1" )
-}
+if ! imdb_lock_wait "$LOCKDIR" 60 queue; then
+ echo "psxc-symlink-maker: could not acquire lock $LOCKDIR; skipping run." >&2
+ exit 1
+fi
+trap symlink_maker_cleanup EXIT
 
 ###### Let's start
 
@@ -228,48 +223,17 @@ if [ ! -z "$BOTEXEMPT" ]; then
  done
 fi
 
-## Cleanup proc for structures like SORT_BY_*_NAME/LINK
-proc_cleanup() {
- for LINK in `ls -AF "$1" | tr ' ' '%'`; do
-  LINK="`echo "$LINK" | sed "s/@$//" | tr '%' ' '`"
-  LINK_DST="$(readlink "$1/$LINK")"
-  # Targets are relative now; resolve from the sorted dir (host path).
-  ( cd "$1" && [ ! -e "$LINK_DST" ] ) &&
-   rm -f "$1`basename "$LINK"`"
- done
-}
-
-## Cleanup proc for structures like SORT_BY_*_NAME/DIR/LINK
-proc_cleanup_single() {
- # The sed is for if $1 contains dirs like ? or * which would be shellexpanded,
- # by placing a bogus path before them no shellexpansion can occur
- for SDIR in `ls -AF "$1" | tr ' ' '%' | sed 's|^|.../|'`; do
-  SDIR="`echo "$SDIR" | tr '%' ' ' | sed 's|^\.\.\./||'`"
-  proc_cleanup "$1/$SDIR"
-  rmdir "$1/$SDIR" 2>/dev/null
- done
-}
-
-## Cleanup proc for structures like SORT_BY_*_NAME/DIR/DIR/LINK
-proc_cleanup_double() {
- for DIR in `ls -AF "$1" | tr ' ' '%' | sed 's|^|.../|'`; do
-  DIR="`echo "$DIR" | tr '%' ' ' | sed 's|^\.\.\./||'`"
-  proc_cleanup_single "$1/$DIR"
-  rmdir "$1/$DIR" 2>/dev/null
- done
-}
-
 #################
 # Genre Section #
 #################
 
 if [ $SORT_BY_GENRE -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME"
 
  # Cleanup Genre-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/"
+  imdb_proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/"
 
  # Make link if needed
  if [ ! -z "$IMDBGENRE" ] && [ ! $ISEXEMPT -eq 1 ]; then
@@ -277,9 +241,8 @@ if [ $SORT_BY_GENRE -eq 1 ]; then
   for GENRE in $IMDBGENRES; do
    GENRE=$(echo "$GENRE" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")
    [[ ! -d  "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/$GENRE" ]] &&
-    make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/$GENRE"
-   [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/$GENRE/$IMDBDIRNAME" ]] &&
-    ln -s "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/$GENRE/$IMDBDIRNAME"
+    imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/$GENRE"
+   imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_GENRE_NAME/$GENRE/$IMDBDIRNAME" "$(imdb_relative_target 2)"
   done
  fi
 fi
@@ -290,27 +253,29 @@ fi
 
 if [ $SORT_BY_LANGUAGE -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME"
 
  # Cleanup Language-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/"
+  imdb_proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/"
 
  # Make link if needed
- if [ ! -z "$IMDBLANGUAGE" ] && [ ! $ISEXEMPT -eq 1 ]; then
-  IMDBLANGUAGES="`echo "$IMDBLANGUAGE" | tr -s ' ' '_' | sed s/'_|_'/' '/g`"
-  for LANGUAGE in $IMDBLANGUAGES; do
-   LANGUAGE="$(echo "$LANGUAGE" | tr -s '_' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
-   if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
-    [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-     LANGUAGE=$(echo "$LANGUAGE" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
-    LANGUAGE=$(echo "$LANGUAGE" | tr -c 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
-   fi
-   [[ ! -d  "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/$LANGUAGE" ]] &&
-    make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/$LANGUAGE"
-   [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/$LANGUAGE/$IMDBDIRNAME" ]] &&
-    ln -s "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/$LANGUAGE/$IMDBDIRNAME"
-  done
+ if [ ! $ISEXEMPT -eq 1 ]; then
+  RELEASE_LANG_TOKEN="$(imdb_release_lang_token "$IMDBDIRNAME")"
+  if [ -n "$RELEASE_LANG_TOKEN" ]; then
+   LANGUAGE="${LANG_TO_NAME[$RELEASE_LANG_TOKEN]:-English}"
+  else
+   LANGUAGE="English"
+  fi
+  LANGUAGE="$(echo "$LANGUAGE" | tr -s ' ' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
+  if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
+   [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
+    LANGUAGE=$(echo "$LANGUAGE" | imdb_special_char_translit)
+   LANGUAGE=$(echo "$LANGUAGE" | tr -c 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
+  fi
+  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/$LANGUAGE" ]] &&
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/$LANGUAGE"
+  imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_LANGUAGE_NAME/$LANGUAGE/$IMDBDIRNAME" "$(imdb_relative_target 2)"
  fi
 fi
 
@@ -320,38 +285,36 @@ fi
 
 if [ $SORT_BY_DIRECTOR -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME"
 
  # Cleanup Director-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_double "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/"
+  imdb_proc_cleanup_double "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/"
 
  # Make link if needed
  if [ ! -z "$IMDBDIRECTOR" ] && [ ! $ISEXEMPT -eq 1 ]; then
-  IMDBDIRECTORS="`echo "$IMDBDIRECTOR" | tr -s ' ' '_' | sed s/'_|_'/' '/g`"
-  for DIRECTOR in $IMDBDIRECTORS; do
-   DIRECTORCHAR=${DIRECTOR:0:1}
-   if [ "$DIRECTORCHAR" == "." ]; then
-    DIRECTORCHAR="$SORT_BY_CHAR_DOT"
-   elif [ ! -z "`echo "$DIRECTORCHAR" | tr -d "A-Za-z0-9_\-()"`" ] && [ ! -z "$SORT_BY_CHAR_OTHER" ]; then
-    DIRECTORCHAR="$SORT_BY_CHAR_OTHER"
-   else
-    [[ ! -z "$SPECIAL_CHAR_REPLACER" ]] && [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-     DIRECTORCHAR=$(echo "$DIRECTORCHAR" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
-   fi
-   DIRECTOR="$(echo "$DIRECTOR" | tr -s '_' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
-   if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
-    [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-     DIRECTOR=$(echo "$DIRECTOR" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
-    DIRECTOR=$(echo "$DIRECTOR" | tr -sc 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
-   fi
-   [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR" ]] &&
-    make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR"
-   [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR/$DIRECTOR" ]] &&
-    make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR/$DIRECTOR"
-   [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR/$DIRECTOR/$IMDBDIRNAME" ]] &&
-    ln -s "$(relative_target 3)" "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR/$DIRECTOR/$IMDBDIRNAME"
-  done
+  DIRECTOR="${IMDBDIRECTOR%%/*}"
+  DIRECTOR="$(echo "$DIRECTOR" | tr -s ' ' '_')"
+  DIRECTORCHAR=${DIRECTOR:0:1}
+  if [ "$DIRECTORCHAR" == "." ]; then
+   DIRECTORCHAR="$SORT_BY_CHAR_DOT"
+  elif [ ! -z "`echo "$DIRECTORCHAR" | tr -d "A-Za-z0-9_\-()"`" ] && [ ! -z "$SORT_BY_CHAR_OTHER" ]; then
+   DIRECTORCHAR="$SORT_BY_CHAR_OTHER"
+  else
+   [[ ! -z "$SPECIAL_CHAR_REPLACER" ]] && [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
+    DIRECTORCHAR=$(echo "$DIRECTORCHAR" | imdb_special_char_translit)
+  fi
+  DIRECTOR="$(echo "$DIRECTOR" | tr -s '_' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
+  if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
+   [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
+    DIRECTOR=$(echo "$DIRECTOR" | imdb_special_char_translit)
+   DIRECTOR=$(echo "$DIRECTOR" | tr -sc 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
+  fi
+  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR" ]] &&
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR"
+  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR/$DIRECTOR" ]] &&
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR/$DIRECTOR"
+  imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_DIRECTOR_NAME/$DIRECTORCHAR/$DIRECTOR/$IMDBDIRNAME" "$(imdb_relative_target 3)"
  fi
 fi
 
@@ -361,11 +324,11 @@ fi
 
 if [ $SORT_BY_CASTLEADNAME -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME"
 
  # Cleanup Castleadname-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_double "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/"
+  imdb_proc_cleanup_double "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/"
 
  # Make link if needed
  if [ ! -z "$IMDBCASTLEADNAME" ] && [ ! $ISEXEMPT -eq 1 ]; then
@@ -376,20 +339,19 @@ if [ $SORT_BY_CASTLEADNAME -eq 1 ]; then
    CASTLEADNAMECHAR="$SORT_BY_CHAR_OTHER"
   else
    [[ ! -z "$SPECIAL_CHAR_REPLACER" ]] && [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-    CASTLEADNAMECHAR=$(echo "$CASTLEADNAMECHAR" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
+    CASTLEADNAMECHAR=$(echo "$CASTLEADNAMECHAR" | imdb_special_char_translit)
   fi
   CASTLEADNAME="$(echo "$IMDBCASTLEADNAME" | tr -s ' ' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
   if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
    [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-    CASTLEADNAME=$(echo "$CASTLEADNAME" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
+    CASTLEADNAME=$(echo "$CASTLEADNAME" | imdb_special_char_translit)
    CASTLEADNAME=$(echo "$CASTLEADNAME" | tr -sc 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
   fi
   [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR" ]] &&
-   make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR"
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR"
   [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR/$CASTLEADNAME" ]] &&
-   make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR/$CASTLEADNAME"
-  [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR/$CASTLEADNAME/$IMDBDIRNAME" ]] &&
-   ln -s "$(relative_target 3)" "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR/$CASTLEADNAME/$IMDBDIRNAME"
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR/$CASTLEADNAME"
+  imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTLEADNAME_NAME/$CASTLEADNAMECHAR/$CASTLEADNAME/$IMDBDIRNAME" "$(imdb_relative_target 3)"
  fi
 fi
 
@@ -399,11 +361,11 @@ fi
 
 if [ $SORT_BY_CASTING -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME"
 
  # Cleanup Casting-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_double "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/"
+  imdb_proc_cleanup_double "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/"
 
  # Make link if needed
  if [ ! -z "$IMDBCASTING" ] && [ ! $ISEXEMPT -eq 1 ]; then
@@ -416,20 +378,19 @@ if [ $SORT_BY_CASTING -eq 1 ]; then
     CASTINGCHAR="$SORT_BY_CHAR_OTHER"
    else
     [[ ! -z "$SPECIAL_CHAR_REPLACER" ]] && [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-     CASTINGCHAR=$(echo "$CASTINGCHAR" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
+     CASTINGCHAR=$(echo "$CASTINGCHAR" | imdb_special_char_translit)
    fi
    CASTING="$(echo "$CASTING" | tr -s '_' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
    if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
     [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-     CASTING=$(echo "$CASTING" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
+     CASTING=$(echo "$CASTING" | imdb_special_char_translit)
     CASTING=$(echo "$CASTING" | tr -sc 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
    fi
    [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR" ]] &&
-    make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR"
+    imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR"
    [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR/$CASTING" ]] &&
-    make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR/$CASTING"
-   [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR/$CASTING/$IMDBDIRNAME" ]] &&
-    ln -s "$(relative_target 3)" "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR/$CASTING/$IMDBDIRNAME"
+    imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR/$CASTING"
+    imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_CASTING_NAME/$CASTINGCHAR/$CASTING/$IMDBDIRNAME" "$(imdb_relative_target 3)"
   done
  fi
 fi
@@ -440,19 +401,18 @@ fi
 
 if [ $SORT_BY_YEAR -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME"
 
  # Cleanup Year-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/"
+  imdb_proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/"
 
  # Make link if needed
  if [ ! -z "$IMDBYEAR" ] && [ ! $ISEXEMPT -eq 1 ]; then
   MYYEAR="`echo "$IMDBYEAR" | tr -cd '0-9'`"
   [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/$MYYEAR" ]] &&
-   make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/$MYYEAR"
-  [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/$MYYEAR/$IMDBDIRNAME" ]] &&
-   ln -s "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/$MYYEAR/$IMDBDIRNAME"
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/$MYYEAR"
+  imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_YEAR_NAME/$MYYEAR/$IMDBDIRNAME" "$(imdb_relative_target 2)"
  fi
 fi
 
@@ -462,20 +422,19 @@ fi
 
 if [ $SORT_BY_SCORE -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME"
 
  # Cleanup Score-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/"
+  imdb_proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/"
 
  # Make link if needed
- if [ ! -z "$IMDBSCORE" ] && [ ! $ISEXEMPT -eq 1 ]; then
+ if [ ! $ISEXEMPT -eq 1 ]; then
   SCORE="`echo "$IMDBSCORE" | cut -d '.' -f 1`"
   [[ -z "$SCORE" ]] && SCORE="$SORT_BY_SCORE_NONE"
   [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/$SCORE" ]] &&
-   make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/$SCORE"
-  [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/$SCORE/$IMDBDIRNAME" ]] &&
-   ln -s "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/$SCORE/$IMDBDIRNAME"
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/$SCORE"
+  imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_SCORE_NAME/$SCORE/$IMDBDIRNAME" "$(imdb_relative_target 2)"
  fi
 fi
 
@@ -485,51 +444,26 @@ fi
 
 if [ $SORT_BY_TITLE -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME"
 
  # Cleanup Title-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/"
+  imdb_proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/"
 
  # Make link if needed
- if [ ! -z "$IMDBNAME" ] && [ ! $ISEXEMPT -eq 1 ]; then
-  SECTION="`echo "$IMDBRELPATH" | tr ' ' '_' | tr '/' ' ' | wc -w | tr -d ' '`"
-  SECTIONNAME="`echo "$IMDBRELPATH" | cut -d '/' -f "$SECTION"`"
-  MYYEAR="`echo "$IMDBYEAR" | tr -cd '0-9'`"
-  TITLECHAR=${IMDBNAME:0:1}
-  if [ "$TITLECHAR" == "$QUOTECHAR" ] && [ "${IMDBNAME: -1:1}" == "$QUOTECHAR" ]; then
-   TITLECHAR=${IMDBNAME:1:1}
-   # TV-serienames are between ", which is replaced by QUOTECHAR, which isn't part of the real name
-   if [ "$TITLECHAR" == "." ]; then
-    TITLECHAR="$SORT_BY_CHAR_DOT"
-   elif [ ! -z "`echo "$TITLECHAR" | tr -d "A-Za-z0-9_\-()"`" ] && [ ! -z "$SORT_BY_CHAR_OTHER" ]; then
-    TITLECHAR="$SORT_BY_CHAR_OTHER"
-   else
-    [[ ! -z "$SPECIAL_CHAR_REPLACER" ]] && [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-     TITLECHAR=$(echo "$TITLECHAR" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
-   fi
-  elif [ "$TITLECHAR" == "." ]; then
+ if [ ! -z "$IMDBDIRNAME" ] && [ ! $ISEXEMPT -eq 1 ]; then
+  TITLECHAR=${IMDBDIRNAME:0:1}
+  if [ "$TITLECHAR" == "." ]; then
    TITLECHAR="$SORT_BY_CHAR_DOT"
   elif [ ! -z "`echo "$TITLECHAR" | tr -d "A-Za-z0-9_\-()"`" ] && [ ! -z "$SORT_BY_CHAR_OTHER" ]; then
    TITLECHAR="$SORT_BY_CHAR_OTHER"
   else
    [[ ! -z "$SPECIAL_CHAR_REPLACER" ]] && [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-    TITLECHAR=$(echo "$TITLECHAR" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
-  fi
-  TITLE="$(echo "$IMDBNAME.$MYYEAR-$SECTIONNAME" | tr -s ' ' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
-  if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
-   [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-    TITLE=$(echo "$TITLE" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
-   TITLE=$(echo "$TITLE" | tr -sc 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
+    TITLECHAR=$(echo "$TITLECHAR" | imdb_special_char_translit)
   fi
   [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/$TITLECHAR" ]] &&
-   make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/$TITLECHAR"
-   CNTR=""
-   while [ -L "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/$TITLECHAR/$TITLE$CNTR" ] &&
-     [ "$(relative_target 2)" != "$(readlink "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/$TITLECHAR/$TITLE$CNTR")" ]; do
-    CNTR=$((CNTR+1))
-   done
-   ln -nfs "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/$TITLECHAR/$TITLE$CNTR"
+   imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/$TITLECHAR"
+  imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_TITLE_NAME/$TITLECHAR/$IMDBDIRNAME" "$(imdb_relative_target 2)"
  fi
 fi
 
@@ -539,11 +473,11 @@ fi
 
 if [ $SORT_BY_GROUP -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME"
 
  # Cleanup Group-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/"
+  imdb_proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/"
 
  # Make link if needed
  if [ ! -z "$IMDBRELPATH" ]; then
@@ -556,9 +490,8 @@ if [ $SORT_BY_GROUP -eq 1 ]; then
   fi
   if [ ! -z "$GROUP" ] && [ ! $ISEXEMPT -eq 1 ]; then
    [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/$GROUP" ]] &&
-    make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/$GROUP"
-   [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/$GROUP/$IMDBDIRNAME" ]] &&
-    ln -s "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/$GROUP/$IMDBDIRNAME"
+    imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/$GROUP"
+   imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_GROUP_NAME/$GROUP/$IMDBDIRNAME" "$(imdb_relative_target 2)"
   fi
  fi
 fi
@@ -569,11 +502,11 @@ fi
 
 if [ $SORT_BY_DATE -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME"
 
  # Cleanup Date-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME/"
+  imdb_proc_cleanup "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME/"
 
  # Make link if needed
  if [ ! $ISEXEMPT -eq 1 ] && [ ! -z "$IMDBDIRNAME" ]; then
@@ -606,15 +539,15 @@ MYDATEGRAB_FULL="$(get_file_date "$MYDATEGRAB_PATH")"
   else
    MYDATE="`echo "$MYDATEGRAB_YEAR"".""$MYDATEGRAB_MONT"".""$MYDATEGRAB_DATE""-""$MYDATEGRAB_TIME"".-.""$IMDBDIRNAME" | tr -cs '0-9a-zA-Z_\-()\n' '.'`"
   fi
-   MYIMDBDIRNAME="$(echo "$IMDBDIRNAME" | tr -s ' ' "$SPACE_REPLACER")"
-   [[ ! -z "$SPECIAL_CHAR_REPLACER" ]] && MYIMDBDIRNAME=$(echo "$IMDBNAME" | tr -sc 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
-  MYDELETE="`ls -1F "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME" | grep -e "@" | grep -e "$MYIMDBDIRNAME" | tr -d '@' | grep -v "^$MYDATE$" | head -n 1`"
-  [[ ! -z "$MYDELETE" ]] &&
-   rm "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME/$MYDELETE"
-   if [ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME/$MYDATE" ]; then
-    ln -s "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME/$MYDATE"
+   MYDATE_PATH="$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME/$MYDATE"
+   MYDATE_TARGET="$(imdb_relative_target 1)"
+   imdb_cleanup_target_links "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME" "$MYDATE_PATH" "$MYDATE_TARGET"
+   if [ ! -L "$MYDATE_PATH" ]; then
+    imdb_ensure_symlink "$MYDATE_PATH" "$MYDATE_TARGET"
    [[ -e "$GLROOT$IMDBRELPATH/.message" ]] &&
-    touch -acmr "$GLROOT$IMDBRELPATH/.message" "$GLROOT$SYMLINK_PATH/$SORT_BY_DATE_NAME/$MYDATE"
+    touch -acmr "$GLROOT$IMDBRELPATH/.message" "$MYDATE_PATH"
+   else
+    imdb_ensure_symlink "$MYDATE_PATH" "$MYDATE_TARGET"
   fi
  fi
 fi
@@ -625,14 +558,21 @@ fi
 
 if [ $SORT_BY_TOP250 -eq 1 ]; then
  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME" ]] &&
-  make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME"
+  imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME"
 
  # Cleanup TOP250-dirs
  [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-  proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/"
+  imdb_proc_cleanup_single "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/"
 
  # Make link if needed
-  TOP250_RATING=`echo "$IMDBRATING" | grep -e "250:" | grep -e "#" | cut -d "#" -f 2 | tr -cd '0-9'`
+  TOP250_RATING="$(echo "$IMDBTOPRANK" | tr -cd '0-9')"
+  if [ -z "$TOP250_RATING" ]; then
+   TOP250_RATING="$(echo "$IMDBRATING" | grep -e "250:" | grep -e "#" | cut -d "#" -f 2 | tr -cd '0-9')"
+  fi
+  case "$TOP250_RATING" in
+   ''|*[!0-9]*) TOP250_RATING="" ;;
+   *) if [ "$TOP250_RATING" -lt 1 ] || [ "$TOP250_RATING" -gt 250 ]; then TOP250_RATING=""; fi ;;
+  esac
   if [ ! -z "$TOP250_RATING" ] && [ ! $ISEXEMPT -eq 1 ]; then
    if [ "$TOP250_RATING" -lt 10 ]; then
     TOP250R="00""$TOP250_RATING"
@@ -644,18 +584,22 @@ if [ $SORT_BY_TOP250 -eq 1 ]; then
    IMDBNAMENEW="$(echo "$IMDBNAME" | tr -s ' ' "$SPACE_REPLACER" | tr "$BADCHARS" "$BAD_CHAR_REPLACER")"
    if [[ ! -z "$SPECIAL_CHAR_REPLACER" ]]; then
     [[ ! -z "$SPECIAL_CHAR_LIST" ]] && [[ ! -z "$SPECIAL_CHAR_SUBS_LIST" ]] &&
-     IMDBNAMENEW=$(echo "$IMDBNAMENEW" | sed "y/$SPECIAL_CHAR_LIST/$SPECIAL_CHAR_SUBS_LIST/")
+     IMDBNAMENEW=$(echo "$IMDBNAMENEW" | imdb_special_char_translit)
     IMDBNAMENEW=$(echo "$IMDBNAMENEW" | tr -sc 'A-Za-z0-9_\-(). \n' "$SPECIAL_CHAR_REPLACER")
    fi
    TOP250="$TOP250R.-.$IMDBNAMENEW.($IMDBYEAR)"
-   if [ -z "`ls -1F "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME" | grep -e "^$TOP250R.-.$IMDBNAMENEW"`" ]; then
-    rm -fr "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/$TOP250R.-."*
-    rm -fr "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/"*.-."$IMDBNAMENEW".*
-   fi
-  [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/$TOP250" ]] &&
-   make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/$TOP250"
-  [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/$TOP250/$IMDBDIRNAME" ]] &&
-   ln -s "$(relative_target 2)" "$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME/$TOP250/$IMDBDIRNAME"
+   TOP250_ROOT="$GLROOT$SYMLINK_PATH/$SORT_BY_TOP250_NAME"
+   TOP250_CURRENT="$TOP250_ROOT/$TOP250"
+   TOP250_TARGET="$(imdb_relative_target 2)"
+   imdb_cleanup_release_dirs "$TOP250_ROOT" "$TOP250_CURRENT" "$IMDBDIRNAME" "$TOP250_TARGET"
+   for OLD_TOP250 in "$TOP250_ROOT/$TOP250R.-."* "$TOP250_ROOT/"*.-."$IMDBNAMENEW".*; do
+    [ "$OLD_TOP250" = "$TOP250_CURRENT" ] && continue
+    [ -d "$OLD_TOP250" ] && [ ! -L "$OLD_TOP250" ] &&
+     rm -rf "$OLD_TOP250"
+   done
+  [[ ! -d "$TOP250_CURRENT" ]] &&
+   imdb_make_dir777 "$TOP250_CURRENT"
+  imdb_ensure_symlink "$TOP250_CURRENT/$IMDBDIRNAME" "$TOP250_TARGET"
  fi
 fi
 
@@ -670,19 +614,18 @@ if [ ! -z "$SORT_BY_KEYWORD_LIST" ]; then
     KEYWORD_REPLACE=`echo "$KEYWORD_PAIR" | cut -d '|' -f 2 | tr -d '\\/\"&'`
     SORT_BY_KEYWORD_REPLACED=`echo "$SORT_BY_KEYWORD_NAME" | sed "s/%KEYWORD%/$KEYWORD_REPLACE/g"`
     [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED" ]] &&
-     make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED"
+     imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED"
 
     # Cleanup Keyword-dirs
     [[ $CLEANUP_SYMLINKS -eq 1 ]] &&
-     proc_cleanup "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/"
+     imdb_proc_cleanup "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/"
 
     # Make link if needed
     if [ ! $ISEXEMPT -eq 1 ]; then
      if [ ! -z "`echo "$IMDBDIRNAME" | tr '\.\ \-_' '\n' | tr 'A-Z' 'a-z' | grep -e "^$KEYWORD_SEARCH$"`" ]; then
      [[ ! -d "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/" ]] &&
-      make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/"
-     [[ ! -L "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/$IMDBDIRNAME" ]] &&
-      ln -s "$(relative_target 1)" "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/$IMDBDIRNAME"
+      imdb_make_dir777 "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/"
+     imdb_ensure_symlink "$GLROOT$SYMLINK_PATH/$SORT_BY_KEYWORD_REPLACED/$IMDBDIRNAME" "$(imdb_relative_target 1)"
     fi
    fi
   done

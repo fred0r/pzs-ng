@@ -151,7 +151,7 @@ IMDBSEARCHTITLB=$(echo $IMDBSEARCHTITLA)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/psxc-imdb-lib.sh"
 imdb_set_defaults
-imdb_load_config "$PSXC_IMDB_CONF"
+imdb_load_config "$PSXC_IMDB_CONF" || exit 1
 
 if [ -z "$IMDBNOURL" ] && [ "$(echo "$IMDBSEARCHWORDS" | wc -w)" -eq 1 ]; then
  IMDBSEARCHID="$(echo -n "$IMDBSEARCHWORDS" | tr -cd '0-9')"
