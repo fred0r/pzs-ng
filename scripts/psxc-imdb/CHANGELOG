@@ -1,5 +1,83 @@
 PSXC-IMDB CHANGELOG:
 --------------------
+- v3.3.0 - Dec. 16th, 2026 - Harden locking/queue handling and IMDb GraphQL
+                             requests:
+                             - Portable atomic locks for queue/main runs and
+                               rescan flags per queue entry; per-run temp files
+                               replace shared $TMPFILE and use IMDB_TMPDIR when
+                               set (else TMPFILE dir, TMPDIR or /tmp);
+                               GNU/FreeBSD compatible
+                             - Multi-endpoint GraphQL fallbacks with explicit US
+                               country and locale-aware language headers,
+                               HTTP/data/retry/timeout checks, clear jq failure,
+                               and CURLFLAGS in all requests
+                             - GraphQL certificates: CERTIFICATIONNUM default
+                               is now 1 (old config 99 -> ALL; legacy AUTO
+                               alias); CERTCOUNTRY/PREMIERECOUNTRY now default
+                               to AUTO instead of US (release-language country
+                               with US fallback, matching titles/plots)
+                             - Default behavior fixes: SHOWMETACRITIC="" now
+                               disables it (old code displayed it); empty/NO/
+                               OFF/0 disable show/USE*/FIXDIRTIME/GLFIX/
+                               RUNCONTINOUS/DOWNLOADTHUMB/USEWGET/
+                               IMDBSPLITLINES and nuker CHECK_SUB; API retry
+                               delay is 1s and IMDB_GRAPHQL_URL has three
+                               fallback endpoints by default
+                             - SHOWCOMMENTSHORT/SHOWCOMMENT use GraphQL
+                               featuredReviews
+                             - Localize plot text from the release-language
+                               token (de-DE/fr-FR/es-ES/it-IT/pt-BR/hi-IN/ja-JP;
+                               en-US fallback) while keeping titles on AKA;
+                               recognize .jpn./.jap./.ja. aliases and align
+                               English AKA mapping to US
+                             - Wrap .imdb plot output at UTF-8 character
+                               boundaries so localized plots stay valid
+                             - Fix USEBUSINESS output/opening weekend in .imdb,
+                               and DOWNLOADTHUMB via primaryImage to <nfo>.jpg
+                             - Warn if psxc-imdb.sh and psxc-imdb-lib.sh versions
+                               differ
+                             - Fix addon sorting: symlink-maker uses release
+                               dirname language/title, main-only director, and
+                               correct date/score/title targets; implement
+                               movie Top250 sorting via GraphQL topRanking
+                               (topRated ranks 1-250; folders use rank +
+                               release dirname, stale entries removed by
+                               release target); fix nuker
+                               CRON_GRACE hint, config overrides after lib load,
+                               and NUKE_SINGLE_GENRE check
+                             - symlink-maker: scope UTF-8 locale (portable
+                               C.UTF-8) to special-character transliteration
+                               and skip it safely when no UTF-8 locale exists
+                             - psxc-symlink-maker.sh --rescan [ROOT ...]
+                               rebuilds enabled SORT_BY_GENRE/SORT_BY_SCORE from
+                               existing info tags and SORT_BY_TOP250 via batched
+                               GraphQL rank lookups (batches sized/throttled by
+                               RESCAN_BATCH_SIZE/RESCAN_BATCH_DELAY, using
+                               SCANDIRS when no root is given). Builds hidden
+                               staging trees and swaps only after all enabled
+                               sections succeed, preserving old trees on
+                               failure; other sort sections are untouched.
+                               Genre/score parsing honors INFOGENREMAX/
+                               INFOGENRESEP, recombines hyphenated/legacy
+                               IMDb genres and puts missing/NA scores under
+                               SORT_BY_SCORE_NONE.
+                             - Info-tag GENRE formatting keeps hyphenated
+                               genres intact (e.g. Sci-Fi, Film-Noir) instead
+                               of cutting on INFOGENRESEP; .imdb Title lines
+                               now wrap at IMDBWIDTH instead of truncating, and
+                               standalone symlink cleanup no longer creates
+                               empty Language/Score subdirectories
+                             - Reset per-entry state between queue items, clear
+                               inherited LC_* locale settings and format numbers
+                               deterministically
+                             - Move symlink-maker helpers and imdb_fmtnum into
+                               psxc-imdb-lib.sh; serialize symlink-maker runs
+                               with a shared lock; clean stale Top250/date
+                               entries by symlink target, safely update
+                               mismatched symlink targets, and harden cleanup
+                               (literal Top250/date names, symlinks only);
+                               update sanity chroot binary checks and
+                               documentation for awk and POSIX utilities
 - v3.2.2 - Nov. 20th, 2026 - Send the IMDb web client header (x-imdb-client-name)
                              on GraphQL requests; without it the API returns 403
                              and the .imdb file stays empty. Overridable via

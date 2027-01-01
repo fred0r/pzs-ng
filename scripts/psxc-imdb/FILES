@@ -5,6 +5,10 @@ CHANGELOG                - List of changes made between releases.
 FAQ                      - Frequently Asked Questions.
 FILES                    - List of files included.
 README                   - Instructions on setup, needed files etc.
+README.installer         - Installer instructions.
+README.psxc-imdb-dotimdb - Perl .imdb reformatter documentation.
+README.psxc-imdb-find    - !imdb find addon setup and usage.
+README.use.of.special.format - Custom bot output formatting guide.
 TODO                     - Your requests, future plans.
 UPGRADING                - What needs to be done to upgrade your install.
 main/
@@ -17,7 +21,8 @@ main/
 addons/                  - Directory with addons, aka EXTERNALSCRIPT.
  - psxc-imdb-nuker.sh    - An auto nuker/logger/nuke warner.
  - psxc-symlink-maker.sh - A symlink maker used to sort releases based on
-                            imdb score, genres, title, year or release group.
+                            imdb score, genres, title, year or release group;
+                            supports --rescan rebuilding of Genre/Score/Top250.
  - psxc-imdb-dotimdb.pl  - A replacement-formatter for the standard .imdb.
 extras/                  - Directory with example-files and other helpful things.
  - psxc-imdb-sanity.sh   - Checks your setup.
@@ -25,7 +30,7 @@ extras/                  - Directory with example-files and other helpful things
  - psxc-imdb-parser.sh   - An example script which helps you create your own
                             addons.
  - psxc-imdb-find.sh     - A script used to find imdb-info based on name.
-                            Mostly used in conjunction with psxc-imdb-find.tcl.
+                            Mostly used in conjunction with psxc-imdb.tcl.
 installer.sh             - The installer script. (chmod 755)
 other/                   - Directory with other stuff for the imdb-script.
  - libcopy.sh            - Copies needed libs to your chroot.

@@ -1,9 +1,8 @@
 PSXC-IMDB FAQ:
 --------------
 
-Note: It would be appreciated if questions were directed to the board
-(http://imdb.psxc.com) - Perhaps someone already asked what you're
-having trouble with.
+Note: It would be appreciated if questions were directed to the #pzs-ng
+channel - perhaps someone already asked what you're having trouble with.
 
 Q: Upgrade is a bore, especially all the config files. Any tip?
 ---------------------------------------------------------------
@@ -16,9 +15,8 @@ A: 1. There are ways to ease upgrades. For instance, my scripts always assume yo
    3. Read UPGRADING and CHANGELOG. Sometimes, the changes done is to something you
    do not use anyway, or the addition of a feature you care little for. Why upgrade
    when what you have is already working fine, and you are happy?
-   4. Learn to patch. Patching is something that will ease the changes done in the
-   config files. Making a backup of your config prior to the patching is also
-   recommended.
+   4. Keep a backup of your config and merge in changes from the new sample
+   config instead of overwriting it blindly.
    5. The configs for the addons can be copied to your psxc-imdb.conf. The addons
    will load psxc-imdb.conf, and any variables found there will override the ones
    in the actual addon. Also see 1.
@@ -44,12 +42,12 @@ A: Since there is no default way to write a .nfo, the script will have to rely o
    the likelyhood of it finding an URL where there really is none. Here is a rundown
    of the different levels, starting with the highest relaxation:
 
-   Level 4: any 7 or 8-digits number will trigger the script at this level, though
-            only the first found will be used.
+   Level 4: any numeric ID will trigger the script at this level (currently a
+            6 or 7 digit number), though only the first found will be used.
             Example: 'MOVIE ID: 1234567'
-   Level 3: the first 7 or 8-digits number on the same line as the word 'imdb' will
-            be used.
-            Example: 'IMDB ID: 1234567'
+   Level 3: the first 7 or 8 digit number on the same line as the word 'imdb'
+            will be used.
+            Example: 'IMDB ID: 12345678'
    Level 2: the first consecutive digits after the text 'imdb.' but in the same
             string/word will be used.
             Example: 'imdb.com/title/tt1234567'
@@ -66,26 +64,13 @@ A: Since there is no default way to write a .nfo, the script will have to rely o
    then a level 1 and finally a level 2 search. If anything is found on an
    early level (level 1 for example) it will skip the rest of the levels.
 
-Q: What are the files in the "/diff" catalogue?
------------------------------------------------
-A: Those are files used to patch sources. I've included those as they will
-   help people making custom changes to the script upgrade easily. They can
-   be used by "normal" people as well - for instance with the .conf files.
-   Upgrading can be a bitch, especially when there're changes in the config
-   file(s). Patching might be your best venue here. Here's a quick example:
-
-   #> cd /tmp
-   #> tar xfz psxc-imdb_v2.0j.tgz
-   #> cd /glftpd/etc
-   #> patch -p1 </tmp/psxc-imdb_v2.0j/diff/psxc-imdb.conf.2.0j
-   .. some output here
-   
-   In some instances you need to write the name of the file being patched
-   (in this case it would be psxc-imdb.conf).
-   The output will be either success (yay!) or failure. If the patch fails,
-   a file named <original_name>.rej will be created (here psxc-imdb.conf.rej)
-   and you will have to make the changes manually. Most times, though, it
-   will Just Work.
+Q: How do I upgrade safely?
+---------------------------
+A: Read UPGRADING and CHANGELOG first. Keep your local psxc-imdb.conf in
+   /glftpd/etc, replace the changed scripts in /glftpd/bin (and extras if you
+   use them), then run psxc-imdb-sanity.sh to verify the setup. Older releases
+   sometimes included patch files under diff/, but the current tree does not;
+   use the manual steps in UPGRADING.
 
 Q: What is the best way to debug?
 ---------------------------------
@@ -116,7 +101,7 @@ A: Depends. I'll do some examples, and tell you how I debug in each case:
       the .nfo is indeed valid, then you have a problem. Go through the config
       again, and if nothing surfaces, do step 1 to 5, but change step 6 to this:
       6. #> bash -x -v /bin/psxc-imdb.sh name-of.nfo >debug.log 2>&1
-      Send the debug.log my way by email.
+      Post the relevant debug.log output in #pzs-ng.
 
    b. Files in the releasedir are created, but nothing else happens.
       1. kill the bot/crontab entry.
@@ -136,7 +121,7 @@ A: Depends. I'll do some examples, and tell you how I debug in each case:
       have a permission problem, and there really should have been some output.
       To debug this, go through step 1-5, but change step 6 to this:
       6. $> bash -x -v /glftpd/bin/psxc-imdb.sh >debug.log 2>&1
-      Send the debug.log my way by email.
+      Post the relevant debug.log output in #pzs-ng.
 
    c. Everything works except the addons.
       1. run the addon from shell, using a non-root account, preferably the
@@ -154,7 +139,7 @@ A: Depends. I'll do some examples, and tell you how I debug in each case:
          #!/bin/bash -x -v
       Then go thru step 2-5, and change step 6 to this:
       6. $> bash -x -v /glftpd/bin/psxc-imdb.sh >debug.log 2>&1
-      Send the debug.log my way by email.
+      Post the relevant debug.log output in #pzs-ng.
 
    This should cover debugging in most cases. Bot problems are quite a different
    thing, but normally not that common. Contact me by mail/board/irc if you have
@@ -177,7 +162,7 @@ Q: The bot won't output anything!
 ---------------------------------
 A1: Did you change the trigger? I told you *NOT* to change the trigger.
 A2: Do you use the "full"-feature? is GLLOG in psxc-imdb.conf and psxc(IMDBMOVIE) 
-    in psxc-imdb-bot.tcl pointed to the same file? do the file exists? No? Fix it!
+    in psxc-imdb.tcl pointed to the same file? do the file exists? No? Fix it!
 
 Q: I can't get any output!
 --------------------------
@@ -209,7 +194,7 @@ A: This is normal for versions including and after v1.32. At least, one of these
    bot calls up an external script, wait until it the external script is finished,
    then continue the rest of the assignments. This is a good way to do stuff, if
    the external scripts exit cleanly, and are fast. Looking up iMDB-info can take
-   a long time (network stuff, lynx behaving badly etc.) so we need the bot to
+   a long time (network delays, API timeouts etc.) so we need the bot to
    start the external script, and leave it be, trusting that the script will do
    all the right stuff. If the bot should wait for the script to finish, it might
    be it would time out from the irc-channel, and no other output would be

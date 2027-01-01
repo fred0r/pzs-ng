@@ -1,6 +1,9 @@
 This addon will re-format the .imdb file. Currently, there are five different
 formats you can use - more will be added in time (maybe).
 
+NOTE: The sample outputs below are historical examples from the original
+formatter and may not match the current .imdb output format in every detail.
+
 Here follows a quick output of how the different formats look like:
 
 format 1:

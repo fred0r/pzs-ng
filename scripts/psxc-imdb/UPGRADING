@@ -5,6 +5,82 @@ NOTE: If you use a different GLROOT than /glftpd, set GLROOT in
       psxc-imdb.conf and the paths in psxc-imdb.tcl accordingly.
       psxc-imdb-find.sh and the addons auto-detect their config.
 
+3.2.2 -> 3.3.0 - replace psxc-imdb.sh, psxc-imdb-lib.sh, psxc-imdb-rescan.sh,
+                 installer.sh
+                 - if you use it, also replace psxc-imdb-sanity.sh
+                 - if you use them, also replace psxc-symlink-maker.sh and
+                   psxc-imdb-nuker.sh
+                 - merge or replace psxc-imdb.conf for updated option comments
+                   (CERTCOUNTRY/PREMIERECOUNTRY/CERTIFICATIONNUM,
+                   SHOWCOMMENTSHORT/SHOWCOMMENT, USEBOM/USEWIDEST/USEBUSINESS,
+                   DOWNLOADTHUMB, CURLFLAGS); old CERTIFICATIONNUM=99 values are
+                   treated as CERTIFICATIONNUM="ALL" (all available certificates)
+                 - queue line format is backward-compatible: rescan entries
+                   may carry an optional 5th field with per-entry flags, and
+                   legacy TMPRESCANFILE flags are still read
+                 - optional new psxc-imdb.conf option: IMDB_TMPDIR (scratch
+                   directory for per-run temp files, lock files and FIXDIRTIME
+                   carriers; when empty uses the directory containing TMPFILE,
+                   then TMPDIR or /tmp)
+                 - per-run temp/lock/carrier files use IMDB_TMPDIR when set,
+                   otherwise the directory containing TMPFILE (then TMPDIR or
+                   /tmp); shared TMPFILE itself is no longer used for
+                   queue/URL-log/thumbnail work; stale locks self-recover and
+                   per-run temp files are cleaned on exit
+                 - GNU/Linux and FreeBSD compatible (no flock/GNU-only tools)
+                 - Default behavior change: CERTCOUNTRY was US and is now AUTO
+                   (release-language country per AKA mapping; missing/English
+                   token means US; non-English falls back to US if mapped cert
+                   missing). Certificates now follow the release language like
+                   localized titles/plots. Set CERTCOUNTRY="US" to keep the
+                   old always-US behavior.
+                 - Default behavior change: PREMIERECOUNTRY was US and is now
+                   AUTO (same release-language mapping with US fallback) so
+                   premiere/limited dates follow the release language. Set
+                   PREMIERECOUNTRY="US" to keep the old always-US behavior.
+                 - Default behavior change: CERTIFICATIONNUM is now 1 in the
+                   new config (old configs shipped 99, which is now treated as
+                   "ALL"); previously one certificate for CERTCOUNTRY was shown.
+                   Set CERTIFICATIONNUM=1 to keep single-certificate output, or
+                   >1/"ALL" for the new multi-certificate list ("CC:rating").
+                 - SHOWMETACRITIC="" now disables Metacritic as documented;
+                   old code displayed it despite the empty default. Set
+                   SHOWMETACRITIC="YES" to show it again.
+                 - Explicit NO/OFF/0 now disable USE*/SHOW*/FIXDIRTIME/GLFIX/
+                   RUNCONTINOUS/DOWNLOADTHUMB/USEWGET/IMDBSPLITLINES and nuker
+                   CHECK_SUB (previously any non-empty value enabled them).
+                 - API defaults changed for resilience: API_RETRY_DELAY is now
+                   1s instead of 0 (pause between retry rounds) and
+                   IMDB_GRAPHQL_URL now lists three IMDb endpoints instead of
+                   only https://graphql.imdb.com/ (endpoint fallback).
+                 - SHOWCOMMENTSHORT/SHOWCOMMENT now use IMDb's featured review
+                   via GraphQL (short = review headline in channel, full =
+                   review body in DOTIMDB); default settings unchanged
+                 - Plot text now follows the release-directory language token
+                   via IMDb locale text (de-DE, fr-FR, es-ES, it-IT, pt-BR,
+                   hi-IN, ja-JP); missing/unsupported falls back to English
+                 - Top250 sorting now names folders as
+                   <rank>.-.<release-dirname> instead of <rank>.-.<title>.<year>;
+                   old title-named Top250 folders are removed when that release
+                   is processed/rescanned
+                 - Optional psxc-symlink-maker.sh rescan mode:
+                   `psxc-symlink-maker.sh --rescan [ROOT ...]` rebuilds enabled
+                   SORT_BY_GENRE and SORT_BY_SCORE trees from existing [IMDB]
+                   info tags and SORT_BY_TOP250 from DOTIMDB/local IDs using
+                   batched GraphQL lookups. ROOTs are release-section paths under
+                   GLROOT (e.g. /site/MOVIES-SD); when omitted SCANDIRS is used.
+                   Batches are controlled by RESCAN_BATCH_SIZE (default 25,
+                   max 50) and RESCAN_BATCH_DELAY (default 1s) in
+                   psxc-symlink-maker.sh or psxc-imdb.conf. Old trees are kept
+                   if any enabled section fails and other sort sections are not
+                   rebuilt. INFOFILENAME must include SCORE/GENRE for the
+                   corresponding sections.
+                 - Info-tag GENRE values no longer cut hyphenated genre names on
+                   INFOGENRESEP (Sci-Fi/Film-Noir/etc stay intact); existing
+                   legacy tags are recombined by rescan. .imdb Title lines now
+                   word-wrap at IMDBWIDTH and keep the full title instead of
+                   truncating.
+
 3.2.1 -> 3.2.2 - replace psxc-imdb.sh, psxc-imdb-lib.sh
                  - no new config variables; IMDB_CLIENT_NAME can be overridden
                    in psxc-imdb.conf (default: imdb-web-next-localized)

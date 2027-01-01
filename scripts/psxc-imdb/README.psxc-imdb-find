@@ -2,8 +2,9 @@ psxc-imdb-find is a addon to psxc-imdb, which will give your bot !imdb
 capability. It means that the users in your channel can look up imdb info
 just by writing !imdb <search string here>.
 
-Requirements: jq must be installed and available in PATH. It is used to
-safely construct the JSON search payload.
+Requirements: bash 4+, curl, jq and standard POSIX utilities. jq is used to
+safely construct the JSON search payload and is auto-detected alongside the
+scripts, at /bin/jq, or in PATH.
 
 To set this up you need a working bot, and psxc-imdb should be installed.
 You then have two choices - use dZSbot.tcl to handle the output (default)
@@ -20,10 +21,11 @@ To have !imdb lookups handled by the bot-addon, do the following:
 
 1. edit psxc-imdb.conf - check PSXCFINDLOG.
                        - ignore FINDTRIGGER.
-                       - check FINDLOGFORMAT - this must be "".
+                       - check FINDLOGFORMAT: MYOWN (default) works when
+                         NEWLINE matches psxc(NEWLINE); use "" for standard
+                         multiline output.
 
-2. edit psxc-imdb-conf.tcl - set psxc(IMDBMOVIE) to the same file as
-                             PSXCFINDLOG.
+2. edit psxc-imdb.tcl - set psxc(IMDBMOVIE) to the same file as PSXCFINDLOG.
                            - set psxc(FINDTRIG) to whatever you like.
                            - set psxc(FINDSCRIPT) to the correct path.
                            - set psxc(USEFULL) to "YES"
@@ -42,9 +44,9 @@ This describes how to set things up using dZSbot.tcl.
                        - check FINDTRIGGER
                        - check FINDLOGFORMAT
 
-2. edit psxc-imdb-conf.tcl - set psxc(FINDTRIG) to whatever you like.
-                           - set psxc(FINDSCRIPT) to the correct path.
-                           - set psxc(USEFIND) to "YES"
+2. edit psxc-imdb.tcl - set psxc(FINDTRIG) to whatever you like.
+                       - set psxc(FINDSCRIPT) to the correct path.
+                       - set psxc(USEFIND) to "YES"
 
 3. copy the file to glftpd's bin dir:
      cp psxc-imdb-find.sh  /glftpd/bin/

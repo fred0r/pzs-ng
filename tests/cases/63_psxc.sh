@@ -23,10 +23,10 @@ out=$( ( . "$P/main/psxc-imdb-lib.sh"; NUKE_WARN_MSG='RELNAME: REASON (MOVIENAME
 	NUKE_REASON="100% bad"; IMDBNAME="$EVIL"; BOLD=; . ./warn.sh; printf '%s' "$NUKE_WARN_MSG" ) 2>&1 )
 want "the nuke warning keeps sed characters" "$out" "Rel-GRP: 100% bad ($EVIL)"
 
-# symlink-maker cleanup
-sed -n '/^proc_cleanup() {/,/^}/p;/^proc_cleanup_single() {/,/^}/p' "$P/addons/psxc-symlink-maker.sh" > clean.sh
+# symlink-maker cleanup (helpers live in the shared library)
+sed -n '/^imdb_proc_cleanup() {/,/^}/p;/^imdb_proc_cleanup_single() {/,/^}/p' "$P/main/psxc-imdb-lib.sh" > clean.sh
 mkdir -p Genre/Action rel; echo keep > Genre/Action/file; ln -s ../../gone Genre/Action/Dead; ln -s ../../gone Genre/Action/-Dead; ln -s ../../rel Genre/Action/Live
-( . ./clean.sh; proc_cleanup_single "$WORK/Genre/" ) 2>/dev/null
+( . ./clean.sh; imdb_proc_cleanup_single "$WORK/Genre/" ) 2>/dev/null
 [ ! -L Genre/Action/Dead ] && [ ! -L Genre/Action/-Dead ] && [ -L Genre/Action/Live ] && _ok "cleanup removes dead links only" || _no "cleanup removes dead links only"
 [ -f Genre/Action/file ] && _ok "cleanup keeps a regular file" || _no "cleanup keeps a regular file"
 
@@ -76,16 +76,18 @@ EOF
 	while read -r line; do case "$line" in PASS*) _ok "${line#PASS }";; FAIL*) _no "${line#FAIL }";; esac; done < "$WORK/psxc_tcl.o"
 fi
 
-# psxc-imdb.sh: second instance exiting on held lock must not delete live lock, nor fall through on empty PID
+# psxc-imdb.sh: second instance exiting on a live lock must not delete it or fall through
 sed -n '/^ *LOCKDIR="/,/^ *echo \$\$ > "\$IMDBPID"/p' "$P/main/psxc-imdb.sh" > lock_snip.sh
 mkdir -p lkt; : > lkt/imdb.pid; mkdir lkt/imdb.pid.lock
+sleep 15 & holder=$!
+printf '%s 0 test\n' "$holder" > lkt/imdb.pid.lock/owner
 ( . "$P/main/psxc-imdb-lib.sh"; IMDBPID="$WORK/lkt/imdb.pid"; trap imdb_run_cleanup EXIT; . "$WORK/lock_snip.sh"; echo FELL_THROUGH > "$WORK/lkt/bad" ) 2>/dev/null
-[ -d lkt/imdb.pid.lock ] && [ ! -e lkt/bad ] && _ok "psxc-imdb lock keeps live lock and does not fall through on empty PID" || _no "psxc-imdb lock keeps live lock and does not fall through on empty PID"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+[ -d lkt/imdb.pid.lock ] && [ "$(cat lkt/imdb.pid.lock/owner)" = "$holder 0 test" ] && [ ! -e lkt/bad ] && _ok "psxc-imdb lock keeps live lock and does not fall through" || _no "psxc-imdb lock keeps live lock and does not fall through"
 
 # psxc-imdb.sh: queue dequeue removes exact line, not prefix-matching releases
 printf '/site/Rel\n/site/Rel.CD2\n' > qlog
-grep '^ *grep -F ' "$P/main/psxc-imdb.sh" | head -n1 > dq.sh
-( IMDBLINE='/site/Rel'; IMDBLOG="$WORK/qlog"; TMPFILE="$WORK/qtmp"; . "$WORK/dq.sh"; cat "$TMPFILE" > "$IMDBLOG" ) 2>/dev/null
+( . "$P/main/psxc-imdb-lib.sh"; imdb_queue_remove "$WORK/qlog" '/site/Rel' ) 2>/dev/null
 want "queue dequeue keeps /site/Rel.CD2 when removing /site/Rel" "$(cat qlog)" "/site/Rel.CD2"
 
 # psxc-imdb-nuker.sh: NUKE_LOGFILE is not created chmod 777 and NUKE_SAFEGUARD=1 protects missing score
